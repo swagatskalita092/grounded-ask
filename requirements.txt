@@ -1,0 +1,4 @@
+pytest>=8.0
+# anthropic is optional, only needed for --engine claude (not exercised
+# in this build; see DESIGN.md and ENGINEERING_JOURNAL.md)
+anthropic>=0.40.0; extra == "claude"
