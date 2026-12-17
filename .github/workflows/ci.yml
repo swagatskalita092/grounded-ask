@@ -14,10 +14,12 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - run: python -m pytest tests/ -v
-      - name: Eval harness (single-shot pipeline)
-        run: python eval/run_eval.py --engine safe --fail-under 0.85 --save
-      - name: Eval harness (reformulation loop)
-        run: python eval/run_eval.py --engine safe --agent --fail-under 0.85 --save
+      - name: Eval harness (tfidf, single-shot)
+        run: python eval/run_eval.py --engine safe --retrieval tfidf --fail-under 0.85 --save
+      - name: Eval harness (tfidf, reformulation loop)
+        run: python eval/run_eval.py --engine safe --retrieval tfidf --agent --fail-under 0.85 --save
+      - name: Eval harness (embedding retrieval, single-shot)
+        run: python eval/run_eval.py --engine safe --retrieval embedding --fail-under 0.85 --save
       - uses: actions/upload-artifact@v4
         with:
           name: eval-results
