@@ -84,3 +84,38 @@ cosine similarity than a genuine paraphrase does — the concrete, measured
 reason embedding similarity was deliberately never wired into the
 grounding check itself (see `DESIGN.md`'s "Decision NOT made" entry and
 `ENGINEERING_JOURNAL.md`).
+
+## Invariant added for the k-vs-citation-rank fix (v1.3)
+
+| # | Invariant | Severity | Likelihood |
+|---|---|---|---|
+| 9 | This has failed if the system answers by citing a document that retrieval ranked BELOW another document with no lexical support at all — i.e. if a weak, coincidental word match from a lower-ranked chunk gets trusted over a stronger (or absent) signal from the best-ranked one, on an unreformulated retrieval pass. | High | Occasional |
+
+Found as a real bug (not hypothesized) in Phase 3: a genuine paraphrase,
+correctly ranked #1 by embedding retrieval with zero lexical overlap,
+still got answered — citing the WRONG, lower-ranked document — because
+that document happened to share one generic word with the question.
+Fixed in `llm.py`'s `SafeAnswerEngine.answer` (a `require_top_rank_support`
+gate) and independently re-checked in `grounding.py` (never trust the
+engine's own self-report, same pattern as invariants 1 and 5).
+
+**Deliberately scoped, not applied everywhere — and the scoping itself is
+adversarially proven, not asserted.** The gate only applies on an
+unreformulated retrieval pass. Applying it unconditionally was tried
+first and a real test (`tests/test_agent_loop.py::test_reformulation_recovers_the_buried_answer`)
+caught that it breaks the reformulation loop's own already-proven
+buried-answer recovery: a reformulated pass's whole point is to recover
+a correct answer that ISN'T top-ranked, so demanding top-rank purity
+there would defeat it. `tests/test_embeddings.py::test_embedding_retrieval_at_default_k_now_refuses_instead_of_miscites`
+proves the fix fires where it's supposed to; `test_rank_ignoring_engine_is_caught_by_the_independent_grounding_check`
+proves `grounding.py`'s independent half of the check catches a
+deliberately rank-blind engine on its own, not just that the fixed
+engine happens to avoid the bug.
+
+**Named, not hidden: this does not close the gap for the agent loop
+itself.** With the gate off during reformulation (by design, see above),
+the reformulation path can still end up citing a weakly-supported wrong
+document — the same already-documented Phase 2 precision/recall
+trade-off, now also reachable via the embedding backend, one
+reformulation hop later than before. See `ENGINEERING_JOURNAL.md`
+"Phase 4" for the real, measured eval numbers this produces.

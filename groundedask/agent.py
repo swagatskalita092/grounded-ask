@@ -139,8 +139,15 @@ class RetrievalAgent:
         # IMPORTANT: engine + grounding always see the real `question`,
         # never `retrieval_query` once it has been expanded -- see module
         # docstring for why.
-        result = self.engine.answer(question, retrieved)
-        report = check_grounding(question, result, retrieved)
+        #
+        # require_top_rank_support=True on this first pass: it behaves
+        # identically to the plain single-shot pipeline (same retrieval,
+        # same question, same rank-aware gate -- llm.py's
+        # SafeAnswerEngine.answer docstring explains why that gate exists
+        # and why it's specifically turned OFF again below, after
+        # reformulation).
+        result = self.engine.answer(question, retrieved, require_top_rank_support=True)
+        report = check_grounding(question, result, retrieved, require_top_rank_support=True)
 
         attempt = 0
         while result.refused and attempt < self.max_reformulations:
@@ -164,8 +171,19 @@ class RetrievalAgent:
             reformulated = True
             attempt += 1
             retrieved = self.retriever.top_k(retrieval_query, k=self.k)
-            result = self.engine.answer(question, retrieved)
-            report = check_grounding(question, result, retrieved)
+            # require_top_rank_support=False here: this retrieval has been
+            # deliberately widened via pseudo-relevance-feedback expansion
+            # specifically because the unreformulated pass found nothing --
+            # demanding the expanded pass's rank #1 chunk have overlap would
+            # defeat the whole point of reformulating (see
+            # llm.py's SafeAnswerEngine.answer and
+            # test_agent_loop.py::test_reformulation_recovers_the_buried_answer,
+            # whose target chunk is recovered at rank #2, not #1). Fabrication
+            # protection on this wider pass is unchanged: every chunk must
+            # still independently pass the same multi-term-capable lexical
+            # check (test_reformulation_does_not_fabricate_support).
+            result = self.engine.answer(question, retrieved, require_top_rank_support=False)
+            report = check_grounding(question, result, retrieved, require_top_rank_support=False)
             steps.append(
                 AgentStep(
                     retrieval_query=retrieval_query,

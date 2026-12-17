@@ -21,17 +21,24 @@ Four things are proven here, not just one happy case:
    genuine paraphrases score against their correct documents. A threshold
    permissive enough to accept the genuine paraphrases would also accept
    this wrong one. This is quantified, not asserted.
-4. A citation-correctness interaction worth naming honestly: a wide k
-   (the CLI/eval default, 4, which is the entire 3-document corpus) lets
-   the engine's per-chunk independent overlap scan still pick up a
-   coincidental word match from the WRONG document, even though embedding
-   retrieval correctly ranks the RIGHT document first. A narrow k (1)
-   avoids this -- at the cost of refusing instead of answering, the safer
-   failure mode -- but a hard k=1 would break the existing cross-document
-   test (two real documents must both be retrievable at once). This
-   interaction is not fixed in this change; it's named as a real, measured
-   limitation rather than silently patched without its own adversarial
-   proof.
+4. The k-vs-citation-rank interaction, fixed (not just named, as in the
+   first version of this module): a wide k (the CLI/eval default, 4, which
+   is the entire 3-document corpus) used to let the engine's per-chunk
+   independent overlap scan pick up a coincidental word match from the
+   WRONG document, even though embedding retrieval correctly ranked the
+   RIGHT document first -- answering with a wrong citation instead of
+   refusing. The fix (llm.py's `SafeAnswerEngine.answer`): if the single
+   best-ranked retrieved chunk has no real lexical support, a lower-ranked
+   chunk's coincidental overlap is not trusted either -- the engine now
+   refuses instead of citing the wrong document. This can only ever make
+   the engine refuse in a case where it previously answered wrong, never
+   the reverse: every existing scenario where the top-ranked chunk DOES
+   have real support (including every cross-document case) is unaffected.
+   `test_embedding_retrieval_at_default_k_now_refuses_instead_of_miscites`
+   below is the direct regression test; `grounding.py` also gained an
+   independent, engine-agnostic version of the same rank check (RISKS.md
+   invariant 9), proven by
+   `test_rank_ignoring_engine_is_caught_by_the_independent_grounding_check`.
 """
 from __future__ import annotations
 
@@ -118,6 +125,66 @@ def test_lexical_safety_gate_holds_under_embedding_retrieval(embedding_retriever
     report = check_grounding(question, result, retrieved)
     assert result.refused is True
     assert report.ok
+
+
+def test_embedding_retrieval_at_default_k_now_refuses_instead_of_miscites(embedding_retriever):
+    """The actual k-vs-citation-rank bug, reproduced at the exact k where it
+    used to bite (the CLI/eval default, 4 -- this fixture corpus's entire
+    size), not the narrow k=1 that already avoided it. Before the fix in
+    llm.py, this produced a confident answer citing vacation_policy.md (via
+    the coincidental shared word "full") even though embedding retrieval
+    correctly ranked remote_work_policy.md first with zero lexical overlap.
+    After the fix: the engine refuses, because the best-ranked chunk has no
+    real support and a worse-ranked chunk's coincidental overlap is no
+    longer enough on its own."""
+    retrieved = embedding_retriever.top_k(PARAPHRASE_Q, k=4)
+    assert len(retrieved) == 3, "expected the whole 3-chunk corpus at k=4"
+    assert retrieved[0].chunk.chunk_id == "remote_work_policy.md#0"
+    engine = SafeAnswerEngine()
+    result = engine.answer(PARAPHRASE_Q, retrieved)
+    report = check_grounding(PARAPHRASE_Q, result, retrieved)
+    assert result.refused is True
+    assert result.text == NOT_FOUND
+    assert "vacation_policy.md#0" not in result.cited_chunk_ids
+    assert report.ok
+
+
+def test_rank_ignoring_engine_is_caught_by_the_independent_grounding_check(embedding_retriever):
+    """Proves the independent, engine-agnostic half of this fix
+    (grounding.py), not just that SafeAnswerEngine itself got more careful.
+    This stand-in reproduces the OLD (pre-fix) SafeAnswerEngine behavior --
+    cite every chunk with ANY lexical overlap, regardless of retrieval rank
+    -- to show check_grounding() now catches that mistake on its own,
+    the same way it already catches a hallucinated citation or an
+    unsupported one, per this module's own "never trust the engine's
+    self-report" design (see grounding.py's module docstring)."""
+    from dataclasses import dataclass
+    from groundedask.llm import AnswerResult
+    from groundedask.support import meaningful_overlap
+
+    @dataclass
+    class RankIgnoringAnswerEngine:
+        """Deliberately reproduces the bug this change fixes: cites any
+        chunk with lexical overlap, with no regard for retrieval rank."""
+
+        def answer(self, question, chunks):
+            supporting = [sc for sc in chunks if meaningful_overlap(question, sc.chunk.text)]
+            if not supporting:
+                return AnswerResult(text=NOT_FOUND, refused=True)
+            cited_ids = [sc.chunk.chunk_id for sc in supporting]
+            return AnswerResult(text=f"Based on {', '.join(cited_ids)}: ...", cited_chunk_ids=cited_ids)
+
+    retrieved = embedding_retriever.top_k(PARAPHRASE_Q, k=4)
+    assert retrieved[0].chunk.chunk_id == "remote_work_policy.md#0"
+    engine = RankIgnoringAnswerEngine()
+    result = engine.answer(PARAPHRASE_Q, retrieved)
+    report = check_grounding(PARAPHRASE_Q, result, retrieved)
+    # The buggy engine does answer, citing the wrong (lower-ranked) document.
+    assert result.refused is False
+    assert "vacation_policy.md#0" in result.cited_chunk_ids
+    # But the independent grounding check now catches it on its own.
+    assert not report.ok
+    assert any("top-ranked retrieved chunk has no lexical support" in p for p in report.problems)
 
 
 def test_why_semantic_similarity_was_not_wired_into_the_grounding_check(embedding_retriever):

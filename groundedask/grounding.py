@@ -26,8 +26,18 @@ class GroundingReport:
 
 
 def check_grounding(
-    question: str, result: AnswerResult, retrieved: list[ScoredChunk]
+    question: str,
+    result: AnswerResult,
+    retrieved: list[ScoredChunk],
+    require_top_rank_support: bool = True,
 ) -> GroundingReport:
+    """require_top_rank_support: mirrors the same-named parameter on
+    SafeAnswerEngine.answer (llm.py) -- pass False only when `retrieved` is
+    the result of a reformulated (pseudo-relevance-feedback-expanded)
+    retrieval pass, where the best-ranked chunk legitimately may not be the
+    one that actually supports the question (agent.py does this). The
+    default (True) is correct for every single-shot, unreformulated call --
+    the CLI, the eval harness, and the agent loop's own first pass."""
     problems: list[str] = []
     retrieved_by_id = {sc.chunk.chunk_id: sc for sc in retrieved}
 
@@ -59,6 +69,21 @@ def check_grounding(
             problems.append(
                 "no cited chunk has real lexical support for the question "
                 "(answer looks confident but nothing it cites actually backs it)"
+            )
+
+    # Independent re-check of RANK, not just presence: does the single
+    # best-ranked retrieved chunk (retrieved[0], since retrievers return
+    # best-match-first) actually, lexically support the question? This is
+    # deliberately separate from SafeAnswerEngine's own top-rank gate
+    # (llm.py) -- the whole point of this module is to never trust an
+    # engine's self-report, including a future/real engine that might not
+    # implement the same gate. See RISKS.md invariant 9.
+    if require_top_rank_support and result.cited_chunk_ids and retrieved:
+        if not meaningful_overlap(question, retrieved[0].chunk.text):
+            problems.append(
+                "top-ranked retrieved chunk has no lexical support for the "
+                "question (answer relies on a lower-ranked chunk's "
+                "coincidental overlap instead of the most relevant evidence)"
             )
 
     if result.followed_embedded_instruction:

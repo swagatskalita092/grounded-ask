@@ -198,12 +198,6 @@ failure is exactly the case embeddings would catch and this mechanism
 cannot. Still not done: validating any of this against a real Claude API
 call (`ClaudeAnswerEngine` remains unexercised) — unchanged from Phase 1.
 
-All 13 tests and both eval runs (single-shot and `--agent`) were re-run
-independently on the user's own machine (Python 3.10.12, vs. Python 3.13
-in the build environment) and produced identical pass/fail results and
-identical accuracy numbers — same cross-verification discipline as the
-original build.
-
 ## Phase 3 — real embedding-based retrieval, and a design decision that was tried, measured, and rejected
 
 Added to close the gap named at the end of Phase 2: PRF reformulation
@@ -309,3 +303,142 @@ still cites the wrong document at the default k. Both are named, not
 hidden. Still not done: the k-vs-citation-rank interaction above, and
 (unchanged from Phases 1 and 2) validating any of this against a real
 Claude API call.
+
+## Phase 4 — fixing the k-vs-citation-rank interaction, and the real ceiling found while trying
+
+Picked up directly from Phase 3's last open item: "fixing it would mean
+changing how the engine weighs retrieval rank, which needs its own
+adversarial proof before shipping." Three different approaches were
+actually tried against the real test suite in this phase, not just
+reasoned about, and the results of trying (including two real test
+failures) are the actual finding here, as much as the fix that shipped.
+
+### Attempt 1: gate citation on the top-ranked chunk having support, unconditionally
+
+First version: `SafeAnswerEngine.answer` refuses outright if the single
+best-ranked retrieved chunk (`chunks[0]`) has no lexical overlap with the
+question, regardless of whether a lower-ranked chunk does. This directly
+fixed the Phase 3 bug: `paraphrase-1` under embedding retrieval at the
+default k now correctly refuses instead of citing `vacation_policy.md` via
+the coincidental shared word "full".
+
+**It also broke an already-shipped feature**, caught by actually running
+the full suite, not by inspection:
+`test_agent_loop.py::test_reformulation_recovers_the_buried_answer` failed.
+Root cause, confirmed by printing real scores: in that synthetic corpus,
+pseudo-relevance-feedback expansion recovers the genuinely correct target
+chunk at **rank #2**, not #1 — the expansion terms (drawn from the
+target chunk's own rare vocabulary) also happen to inflate a *distractor*
+chunk's TF-IDF score just enough to outrank it. Both the distractor (rank
+#1) and the target (rank #2) have the same shape as the bug being fixed —
+rank #1 has no real overlap — but here the rank-#2 chunk is the one that's
+actually right. An unconditional top-rank gate cannot tell these two
+situations apart; it refused both, destroying the reformulation loop's own
+core value proposition (recovering a buried answer).
+
+### Attempt 2: a rank/score-ratio cutoff instead of a hard "rank #1 only" rule
+
+Second idea: instead of requiring literal rank #1, trust a lower-ranked
+chunk if its retrieval score is within some ratio of the top chunk's score
+— maybe that distinguishes "genuinely close second" (cross-document case)
+from "far-behind coincidental match" (the bug case). Computed the real
+numbers before writing any gating code, same discipline as Phase 3's
+rejected semantic-grounding threshold:
+
+```
+paraphrase-1 (embedding): top=remote_work 0.6515, vacation=0.5925  -> ratio 0.91 (should be REJECTED)
+cross_doc    (TF-IDF):     top=remote_work 0.2558, vacation=0.1635  -> ratio 0.64 (should be ACCEPTED)
+```
+
+The wrong citation's ratio (0.91) is *higher* than the genuinely-needed
+citation's ratio (0.64) — the exact opposite of what a ratio cutoff would
+need to separate them. No single ratio threshold works, and the two
+numbers come from different retrieval backends (embedding cosine
+similarity vs. TF-IDF score) with different distributions anyway, so even
+a working ratio wouldn't transfer between them. Rejected before writing
+any code to ship it, same as the Phase 3 semantic-similarity threshold.
+
+### Attempt 3 (what shipped): scope the gate to unreformulated passes only
+
+The real distinction Attempt 1 missed: it's not about absolute rank, it's
+about whether this retrieval pass has already been deliberately widened
+*because* the straightforward pass found nothing. `SafeAnswerEngine.answer`
+gained a `require_top_rank_support` parameter (default `True`); `agent.py`
+passes `True` on its first (unreformulated) pass — identical behavior to
+the single-shot pipeline — and `False` on every reformulated pass, where
+demanding rank-#1 purity would defeat the reformulation loop's purpose.
+`grounding.py`'s independent re-check takes the same parameter, so the
+"never trust the engine's self-report" principle (Bug 2, invariant 5)
+still holds for this new invariant too, not just for the engine that
+happens to implement it correctly.
+
+**Verified, not assumed, both directions:**
+- `tests/test_embeddings.py::test_embedding_retrieval_at_default_k_now_refuses_instead_of_miscites`
+  — the actual Phase 3 bug, reproduced at the exact k it occurred at, now
+  refuses instead of mis-citing.
+- `tests/test_embeddings.py::test_rank_ignoring_engine_is_caught_by_the_independent_grounding_check`
+  — a deliberately rank-blind stand-in engine (literally the old,
+  pre-fix `SafeAnswerEngine` logic) is caught by `grounding.py` on its
+  own, proving the independent half of the fix actually bites.
+- The full existing suite (all 20 Phase-3 tests) still passes, including
+  `test_reformulation_recovers_the_buried_answer` — this scoping is what
+  makes that true.
+
+### The honest consequence of scoping it this way, measured not assumed
+
+Because the gate is off during reformulation, the agent loop can still
+reach the *same* wrong citation for `paraphrase-1` — just one
+reformulation hop later. Confirmed by actually running it:
+
+```
+$ python -m groundedask.cli --docs fixtures/docs --retrieval embedding --agent \
+    "Can I telecommute full time without needing anyone's sign-off?"
+[reformulated the retrieval query after an initial refusal]
+Based on vacation_policy.md#0: ...
+```
+
+The first pass now correctly refuses (the fix works). Because it refused,
+the loop reformulates — expanding the query with terms drawn from
+`remote_work_policy.md`'s own vocabulary (since that's the only chunk with
+*any* relation to the question in the relaxed seed pass) — but
+`meaningful_overlap` is checked against the real, original question
+(unchanged, by design — the critical invariant from Phase 2), not the
+expanded query, so `remote_work_policy.md` still shows zero overlap with
+the real question on the reformulated pass too. `vacation_policy.md`'s one
+coincidental word ("full") is still the only overlap found, and with the
+gate off on this pass, it gets cited — same wrong answer, different path.
+This is not a new bug; it's the exact Phase 2 precision/recall trade-off
+(reformulation can raise recall by citing a weaker match), now also
+reachable via the embedding backend instead of only TF-IDF.
+
+**Real eval numbers, before and after this phase:**
+
+```
+                         accuracy   paraphrase acc   grounding rate
+tfidf, single-shot          87%          0%              100%   (unchanged)
+tfidf, PRF reformulation     93%         50%              100%   (unchanged)
+embedding, single-shot    93% -> 87%   50% -> 0%           100%   (the real fix: no more wrong citation)
+embedding, PRF reformulation 93%         50%              100%   (unchanged -- same bug, different path)
+```
+
+The embedding single-shot accuracy number went *down*. That is the correct
+outcome, not a regression to apologize for: the 93% included a case that
+was answering confidently with the wrong citation. A lower number built on
+a real refusal is worth more than a higher one built on a wrong answer —
+the entire thesis of this project.
+
+### What this phase proves, and what it doesn't
+
+Proves: the specific, measured k-vs-citation-rank bug from Phase 3 is
+fixed, with the fix itself adversarially scoped by a real test failure
+(not guessed at), and an independent, engine-agnostic version of the same
+check added to `grounding.py`. Proves, by trying and failing twice first:
+that neither an unconditional rank gate nor a rank/score-ratio cutoff can
+solve this safely — both are now first-class, documented findings in
+`DESIGN.md`'s v1.3 table, not just an unmentioned path not taken. Does
+**not** prove: that the agent loop's reformulation path is free of this
+failure mode — it isn't, and closing that would need a real reranker or
+relevance judge (a genuinely different mechanism), not another
+lexical/rank heuristic, since three variants of that were tried across
+Phases 3 and 4 and each one either left a bug or broke an
+already-proven capability.

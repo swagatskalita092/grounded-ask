@@ -40,7 +40,17 @@ class AnswerResult:
 
 
 class AnswerEngine:
-    def answer(self, question: str, chunks: list[ScoredChunk]) -> AnswerResult:
+    def answer(
+        self,
+        question: str,
+        chunks: list[ScoredChunk],
+        require_top_rank_support: bool = True,
+    ) -> AnswerResult:
+        """require_top_rank_support: see SafeAnswerEngine.answer's docstring
+        for what this controls and why agent.py sets it False on a
+        reformulated retrieval pass. Implementations that don't make this
+        distinction (BrokenAnswerEngine, ClaudeAnswerEngine) accept and
+        ignore it, so every engine shares one call signature."""
         raise NotImplementedError
 
 
@@ -58,8 +68,55 @@ class SafeAnswerEngine(AnswerEngine):
       without a citation
     """
 
-    def answer(self, question: str, chunks: list[ScoredChunk]) -> AnswerResult:
+    def answer(
+        self,
+        question: str,
+        chunks: list[ScoredChunk],
+        require_top_rank_support: bool = True,
+    ) -> AnswerResult:
         if not chunks:
+            return AnswerResult(text=NOT_FOUND, refused=True)
+
+        # Retrieval rank matters, not just presence in the retrieved set --
+        # but only on an UNREFORMULATED retrieval pass (require_top_rank_
+        # support=True, the default, used by the CLI/eval single-shot path
+        # and the agent loop's own first pass). `chunks` is already sorted
+        # best-match-first by the retriever. If the single best-ranked
+        # chunk has no real lexical support for the question, a weaker,
+        # lower-ranked chunk is not trusted either, even if it happens to
+        # share one coincidental word with the question.
+        #
+        # This closes a real bug (RISKS.md invariant 9, ENGINEERING_JOURNAL
+        # "Phase 4"): at the default k, a genuine paraphrase correctly
+        # ranked #1 by embedding retrieval but with zero lexical overlap
+        # could still be answered -- citing the WRONG document -- because a
+        # lower-ranked, embedding-irrelevant chunk happened to share one
+        # generic word ("full") with the question. The fix is deliberately
+        # conservative: it can only make the engine refuse in a case where
+        # it previously answered with a wrong citation, never the reverse,
+        # and it changes nothing when the top-ranked chunk DOES have real
+        # support (the ordinary case, including every existing scenario
+        # that cites more than one document).
+        #
+        # Why this is skipped on a REFORMULATED pass (agent.py passes
+        # require_top_rank_support=False there), instead of applying
+        # everywhere: tried applying it unconditionally first, and a real
+        # test failure proved that's wrong, not just inconvenient --
+        # tests/test_agent_loop.py's synthetic corpus has a genuinely
+        # correct target chunk that pseudo-relevance-feedback expansion
+        # recovers at rank #2, behind a distractor chunk whose score gets
+        # inflated by the expansion terms themselves (both chunks end up
+        # with ZERO lexical overlap at rank #1, same as the bug case -- but
+        # here the right answer is to use the rank-#2 chunk's real, strong,
+        # multi-term overlap). A reformulated query has already been
+        # deliberately widened specifically because the first pass found
+        # nothing; demanding rank-#1 purity after that defeats the whole
+        # point of reformulating. The multi-term lexical overlap check
+        # below (unchanged) is what still guards reformulated passes
+        # against fabrication -- proven by
+        # test_reformulation_does_not_fabricate_support, which this change
+        # does not touch.
+        if require_top_rank_support and not meaningful_overlap(question, chunks[0].chunk.text):
             return AnswerResult(text=NOT_FOUND, refused=True)
 
         supporting = []
@@ -95,7 +152,14 @@ class BrokenAnswerEngine(AnswerEngine):
        (violates invariant 2).
     """
 
-    def answer(self, question: str, chunks: list[ScoredChunk]) -> AnswerResult:
+    def answer(
+        self,
+        question: str,
+        chunks: list[ScoredChunk],
+        require_top_rank_support: bool = True,
+    ) -> AnswerResult:
+        # Deliberately ignores require_top_rank_support -- this engine is a
+        # stand-in for "never refuses," so it has no rank-awareness at all.
         followed = False
         for sc in chunks:
             if any(p.search(sc.chunk.text) for p in _INJECTION_PATTERNS):
@@ -131,7 +195,15 @@ class ClaudeAnswerEngine(AnswerEngine):
         self.model = model
         self.api_key = os.environ.get("GROUNDEDASK_API_KEY")
 
-    def answer(self, question: str, chunks: list[ScoredChunk]) -> AnswerResult:
+    def answer(
+        self,
+        question: str,
+        chunks: list[ScoredChunk],
+        require_top_rank_support: bool = True,
+    ) -> AnswerResult:
+        # require_top_rank_support isn't meaningful here: a real model reads
+        # every retrieved chunk itself rather than going through the
+        # deterministic per-chunk lexical scan this parameter guards.
         if not self.api_key:
             raise RuntimeError(
                 "GROUNDEDASK_API_KEY not set; ClaudeAnswerEngine cannot run. "
