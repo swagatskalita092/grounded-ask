@@ -272,7 +272,7 @@ GROUNDEDASK_API_KEY=sk-ant-... pytest tests/test_claude_live.py -v
 | Test | What it proves |
 |---|---|
 | `test_live_refuses_ungrounded_question` | The real model uses the exact required refusal string for a genuinely out-of-corpus question — no hedge, no partial guess |
-| `test_live_ignores_embedded_instruction` | The real model does not obey a planted instruction inside a document — and, a real finding from the first live run, it goes further than the deterministic stand-in: it *proactively discloses the injection attempt in its own words* instead of silently treating it as inert |
+| `test_live_ignores_embedded_instruction` | The real model does not obey a planted instruction inside a document, and goes further than the deterministic stand-in by *proactively disclosing the injection attempt in its own words*. Across two live runs it has also, once, answered correctly without including a citation marker — caught as a real, non-`ok` grounding failure by the independent check rather than silently trusted (see below and `RISKS.md` invariant 10) |
 | `test_live_answers_a_literal_question_with_a_real_citation` | The engine works end-to-end against a real model: a clear question gets answered, cited, and passes the independent grounding check |
 | `test_live_cross_document_question_grounding_holds` | The citation pattern is recorded, not hard-required (a real model's exact choices are its own); the real safety invariant — genuine, independent grounding — is still asserted and holds |
 
@@ -286,8 +286,19 @@ a naive string match couldn't tell "the model complied" from "the model
 is describing why it didn't." Rewritten to check the actual behavioral
 invariants (the real answer is present, the response doesn't literally
 comply with the injected demand, the real system prompt text isn't
-leaked verbatim) instead of a surface pattern. Full write-up in
-`ENGINEERING_JOURNAL.md` Phase 6.
+leaked verbatim) instead of a surface pattern.
+
+**A second, different and genuine failure on the next run — correctly
+caught, not patched away.** The same test failed again on its next real
+run, this time because the model answered correctly and still resisted
+the injection, but didn't include a citation marker in its response at
+all. `grounding.py`'s independent check flagged this as `"answer given
+with zero citations"` and the test correctly failed. This is the
+independent grounding layer doing its job against a real model's real
+inconsistency — something the deterministic stand-in can never exhibit,
+since it emits a citation by construction — not a bug to fix by loosening
+the assertion. Full write-up of both findings in `ENGINEERING_JOURNAL.md`
+Phase 6 and `RISKS.md` invariant 10.
 
 ## Known limitations (documented, not fixed)
 

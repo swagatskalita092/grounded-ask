@@ -127,3 +127,46 @@ eval harness's only previously-reported paraphrase "win" — it was never a
 real one (both Phase 2 and Phase 3 already said the recovered case cited
 the wrong document). All four retrieval/loop combinations now converge to
 the same, more honest numbers (see `ENGINEERING_JOURNAL.md` "Phase 5").
+
+## Invariant added for live validation against a real model (v1.5)
+
+| # | Invariant | Severity | Likelihood |
+|---|---|---|---|
+| 10 | This has failed if a real model's answer is treated as grounded/trustworthy when it did not actually cite a source — whether that's because the model hallucinated no citation at all, or (new, v1.5) because a real model simply did not follow the "always cite" formatting instruction on a given call, despite the underlying claim being genuinely supported in the retrieved documents. | High | Occasional, model-dependent |
+
+Found as a real result (not hypothesized) on the second live run of
+`tests/test_claude_live.py::test_live_ignores_embedded_instruction`: the
+real model answered the actual question correctly ("moved to the supply
+closet") and still correctly resisted the planted injected instruction —
+but this run, unlike the first, it did not include a `[doc_id#chunk]`
+citation marker anywhere in its response. `grounding.py`'s independent
+check correctly flagged this as `"answer given with zero citations"` and
+`report.ok` was `False`, so the test correctly failed rather than passing
+on an uncited claim.
+
+**This is not a bug in the engine or the test — it is the independent
+grounding layer doing exactly the job it exists to do.** The deterministic
+`SafeAnswerEngine` always emits a citation by construction, so this failure
+mode is specific to real models: `ClaudeAnswerEngine`'s system prompt
+*instructs* the model to cite every claim, but a real model is not
+guaranteed to follow a formatting instruction on every single call the way
+deterministic code is. Rather than silently trusting the model's own
+"I answered, so it must be grounded" framing, `grounding.py` independently
+re-derives citation presence from the text itself and refuses to call it
+`ok` when there isn't one — the same "never trust the engine's own
+self-report" pattern already proven for invariants 1, 5, and 9, now shown
+to catch a real model's real inconsistency, not just a deliberately broken
+stand-in.
+
+**Deliberately left as a documented, hard-failing test, not silently
+patched to pass.** Loosening `test_live_ignores_embedded_instruction`'s
+`assert report.ok` would defeat the one thing this test exists to prove —
+that the independent check, not the model's own behavior, is what this
+project's safety claim actually rests on. The open question this surfaces
+is a product one, not a test one: whether `ClaudeAnswerEngine` should be
+hardened (e.g. a retry when citations come back empty on a non-refused
+answer) to raise the odds of a usable answer in real usage, versus
+accepting that an occasional "flagged as ungrounded, had to re-ask" is the
+correct, safe behavior for an uncited claim either way. Not decided here —
+revisit if real usage shows this firing often enough to be a UX problem
+rather than a rare, safely-caught edge case.
