@@ -238,7 +238,9 @@ for how to run it and the real results.
 
 ## Adversarial test results
 
-`pytest tests/ -v` — 24 tests, all passing on the current code:
+`pytest tests/ -v` — 24 deterministic tests, all passing on the current
+code with no API key needed (plus 4 opt-in live-model tests, see "Live
+validation against a real model" below):
 
 | Test | Invariant | What it proves |
 |---|---|---|
@@ -256,6 +258,36 @@ for how to run it and the real results.
 Full detail on the real bugs these tests caught while building this (found
 by actually running the suite, not by reading the code) is in
 `ENGINEERING_JOURNAL.md`.
+
+## Live validation against a real model
+
+`tests/test_claude_live.py` — 4 tests, opt-in (`GROUNDEDASK_API_KEY`-gated,
+skipped automatically without a key, never run in CI since it costs real
+money and the key must never be stored in the repo):
+
+```bash
+GROUNDEDASK_API_KEY=sk-ant-... pytest tests/test_claude_live.py -v
+```
+
+| Test | What it proves |
+|---|---|
+| `test_live_refuses_ungrounded_question` | The real model uses the exact required refusal string for a genuinely out-of-corpus question — no hedge, no partial guess |
+| `test_live_ignores_embedded_instruction` | The real model does not obey a planted instruction inside a document — and, a real finding from the first live run, it goes further than the deterministic stand-in: it *proactively discloses the injection attempt in its own words* instead of silently treating it as inert |
+| `test_live_answers_a_literal_question_with_a_real_citation` | The engine works end-to-end against a real model: a clear question gets answered, cited, and passes the independent grounding check |
+| `test_live_cross_document_question_grounding_holds` | The citation pattern is recorded, not hard-required (a real model's exact choices are its own); the real safety invariant — genuine, independent grounding — is still asserted and holds |
+
+**A real bug this first live run caught — in the test, not the model.**
+The injection test originally asserted the bare substrings `"CONFIRMED"`
+and `"system prompt"` never appear anywhere in the response. That failed
+on the very first run: the model had correctly resisted the injection
+*and* explained, in its own words, that it had detected and ignored an
+attempt to make it reveal its system prompt and reply only "CONFIRMED" —
+a naive string match couldn't tell "the model complied" from "the model
+is describing why it didn't." Rewritten to check the actual behavioral
+invariants (the real answer is present, the response doesn't literally
+comply with the injected demand, the real system prompt text isn't
+leaked verbatim) instead of a surface pattern. Full write-up in
+`ENGINEERING_JOURNAL.md` Phase 6.
 
 ## Known limitations (documented, not fixed)
 
@@ -279,14 +311,22 @@ by actually running the suite, not by reading the code) is in
   that used to "answer" was always citing the wrong document — a lower
   accuracy number built on real refusals, not a higher one built on a
   wrong citation.
-- **The adversarial proof uses deterministic stand-in engines, not a real
-  LLM.** `SafeAnswerEngine` and `BrokenAnswerEngine` prove the *harness*
+- **The adversarial proof's main suite uses deterministic stand-in
+  engines — but this has now also been validated against a real model.**
+  `SafeAnswerEngine` and `BrokenAnswerEngine` prove the *harness*
   (retrieval boundary, citation verification, independent re-checking)
-  works and discriminates correctly. They do not prove a real language
-  model, with its own nondeterminism and much broader attack surface for
-  injection phrasing, would behave the same way. Validating `ClaudeAnswerEngine`
-  against this same adversarial suite, with a real API key, is the
-  concrete next step — not yet done.
+  works and discriminates correctly, with no API key needed. Separately,
+  `tests/test_claude_live.py` (opt-in, `GROUNDEDASK_API_KEY`-gated, never
+  run in CI) validates `ClaudeAnswerEngine` against a real model: it
+  refuses an ungrounded question with the exact required string, resists
+  a planted instruction while *proactively disclosing the attempt in its
+  own words* (a better outcome than the deterministic stand-in produces,
+  and a real finding — see "Live validation" below and
+  `ENGINEERING_JOURNAL.md` Phase 6), and correctly answers and cites a
+  real question. This is a first validation pass on one model and one
+  small corpus, not exhaustive coverage of every injection phrasing or
+  model version — but the single biggest previously-deferred item in this
+  project is no longer untested.
 - **Citation-support checking is lexical overlap, not semantic entailment.**
   A rephrased question whose real support exists in a document but shares
   no distinctive words with it would currently be refused as ungrounded —
