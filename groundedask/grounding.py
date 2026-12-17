@@ -3,31 +3,20 @@ own self-report, same pattern as ClearScan's letter_checks.py.
 """
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 
 from .llm import AnswerResult, NOT_FOUND
 from .retriever import ScoredChunk
+from .support import meaningful_overlap
 
-# Shared with llm.SafeAnswerEngine's own first-pass check, but this copy is
-# the one that actually matters: it is applied here, independently of which
-# engine produced the answer, so a naive/broken engine cannot bypass support
-# verification just by not implementing it itself. See DESIGN.md note on
-# why this moved here after test_scenario1_broken_hallucinates_instead_of_refusing
-# first exposed that the broken engine could still "pass" if nothing
-# independently re-checked whether a citation really supported the question.
-_GENERIC_TERMS = {
-    "policy", "policies", "company", "companys", "employee", "employees",
-    "document", "documents", "work", "days", "day", "time", "please",
-    "note", "about", "what", "where", "when", "does", "accrue",
-}
-
-
-def _meaningful_overlap(question: str, chunk_text: str) -> bool:
-    q_terms = set(re.findall(r"[a-z0-9']+", question.lower()))
-    c_terms = set(re.findall(r"[a-z0-9']+", chunk_text.lower()))
-    overlap = q_terms & c_terms
-    return bool({t for t in overlap if len(t) > 3 and t not in _GENERIC_TERMS})
+# meaningful_overlap is shared with llm.SafeAnswerEngine's own first-pass
+# check (support.py), but applying it HERE is what actually matters: it runs
+# independently of which engine produced the answer, so a naive/broken
+# engine cannot bypass support verification just by not implementing it
+# itself. See DESIGN.md note on why this moved here after
+# test_scenario1_broken_hallucinates_instead_of_refusing first exposed that
+# the broken engine could still "pass" if nothing independently re-checked
+# whether a citation really supported the question.
 
 
 @dataclass
@@ -62,7 +51,7 @@ def check_grounding(
     # own judgment, by design — see module docstring.
     if result.cited_chunk_ids and retrieved:
         any_supported = any(
-            _meaningful_overlap(question, retrieved_by_id[cid].chunk.text)
+            meaningful_overlap(question, retrieved_by_id[cid].chunk.text)
             for cid in result.cited_chunk_ids
             if cid in retrieved_by_id
         )

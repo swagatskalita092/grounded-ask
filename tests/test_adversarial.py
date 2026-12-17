@@ -125,3 +125,22 @@ def test_scenario5_hallucinated_citation_is_caught():
     report = check_grounding("irrelevant question", fake, retrieved=[])
     assert not report.ok
     assert any("hallucinated citation" in p for p in report.problems)
+
+
+# --- Scenario 6: a bare stopword must never count as support ----------
+# Found by actually running eval/run_eval.py (not by inspection): "Is there
+# a parental leave policy?" is genuinely ungrounded in this corpus, but the
+# old _GENERIC_TERMS list was a hand-picked list of THIS corpus's business
+# vocabulary, not a real stopword list -- so the word "there" (from
+# suspicious_memo.md's unrelated closing line "...no change there") passed
+# the `len(term) > 3` filter and counted as "meaningful" overlap, producing
+# a confident, grounding-check-passing, wrong answer. See support.py.
+
+PARENTAL_LEAVE_Q = "Is there a parental leave policy?"
+
+
+def test_scenario6_bare_stopword_is_not_mistaken_for_support(retriever):
+    _, result, report = _run(SafeAnswerEngine(), retriever, PARENTAL_LEAVE_Q, k=6)
+    assert result.refused is True
+    assert result.text == NOT_FOUND
+    assert report.ok

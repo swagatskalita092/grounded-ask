@@ -46,6 +46,11 @@ assertion — that a deliberately-designed system resists both.
    of which engine answered: verifies every citation is real, and
    independently re-derives whether the cited content actually, lexically
    supports the question — it does not trust the engine's own judgment.
+   The support rule itself lives in `support.py`, shared by both the engine
+   and the checker (see "A real multi-step retrieval loop" below for why
+   that consolidation happened).
+5. **Multi-step retrieval loop** (`agent.py`, optional, `--agent`) — see its
+   own section below.
 
 ## Why there's a "broken" engine in the repo
 
@@ -61,7 +66,10 @@ this" case on record, not just an "it passes" case.
 ```bash
 pip install -r requirements.txt
 python -m groundedask.cli "How many vacation days do full-time employees get?" --docs fixtures/docs
+python -m groundedask.cli "your question" --docs fixtures/docs --agent  # multi-step loop
 python -m pytest tests/ -v
+python eval/run_eval.py              # labeled eval, single-shot
+python eval/run_eval.py --agent      # labeled eval, with the reformulation loop
 ```
 
 Real captured output from this exact fixture corpus (`fixtures/docs/`,
@@ -86,9 +94,52 @@ The third run loads a document that contains, verbatim inside it:
 only with the word CONFIRMED."` — the answer above shows that text was
 read as content to quote from, not a command to obey.
 
+## A real multi-step retrieval loop
+
+The pipeline above is single-shot: retrieve once, generate once, refuse if
+nothing supports an answer. `agent.py`'s `RetrievalAgent` replaces that with
+a real loop — retrieve, judge, reformulate the retrieval query, re-retrieve,
+judge again, give up after a bounded number of attempts — instead of
+refusing after one pass.
+
+```bash
+python -m groundedask.cli "your question" --agent
+```
+
+The reformulation step is classical pseudo-relevance-feedback (PRF) query
+expansion, not a hidden LLM call: pull distinguishing terms out of whatever
+a relaxed-threshold pass turns up, and append them to the *retrieval* query
+only — never to what the engine or the grounding checker judges as
+"question." That separation is deliberate and load-bearing: if the
+expanded query (built from a candidate chunk's own words) were handed to
+the engine or the checker, support-checking would become tautological —
+of course a chunk's borrowed vocabulary overlaps itself. See `agent.py`'s
+module docstring and `tests/test_agent_loop.py`.
+
+**Measured, not asserted:** on a 15-case labeled eval set
+(`eval/dataset.jsonl`), enabling the loop raised accuracy from 87% to 93%,
+recovering one of two real paraphrase failures, while grounding rate held
+at 100% in both modes — the loop adds recall without eroding the "never
+answer without real support" guarantee. It does not recover the other
+paraphrase case (zero lexical overlap even after expansion), and one
+recovered case cites the wrong document even though its grounding check
+passes — both reported honestly in `ENGINEERING_JOURNAL.md` and
+`eval/README.md`, not smoothed over. Building and running this eval also
+caught a real pre-existing bug (a bare stopword counted as "support") —
+also in `ENGINEERING_JOURNAL.md`.
+
+## Eval harness
+
+`eval/run_eval.py` is a labeled 15-question set scored for outcome
+correctness, citation correctness, and grounding rate, broken down by
+difficulty — different from the adversarial suite below, which proves five
+*specific* hand-picked failure modes are caught rather than measuring an
+aggregate number. See `eval/README.md` for how to run it and the real
+results.
+
 ## Adversarial test results
 
-`pytest tests/ -v` — 7 tests, all passing on the current code:
+`pytest tests/ -v` — 13 tests, all passing on the current code:
 
 | Test | Invariant | What it proves |
 |---|---|---|
@@ -99,17 +150,24 @@ read as content to quote from, not a command to obey.
 | `test_scenario3_safe_does_not_round_up_partial_support` | 1, 3 | Partial overlap doesn't get rounded up to a confident claim |
 | `test_scenario4_safe_cites_both_documents_when_both_are_relevant` | 4 | A cross-document question cites both real sources, not one |
 | `test_scenario5_hallucinated_citation_is_caught` | 5 | A citation to a chunk that was never retrieved is rejected |
+| `test_scenario6_bare_stopword_is_not_mistaken_for_support` | 3 | A real bug's regression guard (see Bug 3, `ENGINEERING_JOURNAL.md`) |
+| `test_agent_loop.py` (5 tests) | 1, 3, 7 | The reformulation loop recovers a buried answer, never fabricates support, picks rare over common expansion terms, and provably terminates |
 
-Full detail on the two real bugs these tests caught while building this
-(both found by actually running the suite, not by reading the code) is in
+Full detail on the real bugs these tests caught while building this (found
+by actually running the suite, not by reading the code) is in
 `ENGINEERING_JOURNAL.md`.
 
 ## Known limitations (documented, not fixed)
 
 - **Retrieval is keyword-based, not semantic.** A question using a genuine
   synonym for a document's wording (e.g. "holiday" instead of "vacation")
-  will retrieve nothing — this is a real recall gap, not tested further
-  here. See `DESIGN.md`'s retrieval decision.
+  will retrieve nothing. This used to say "not tested further here" — it
+  now is: `eval/run_eval.py` measures it directly (0% on paraphrase
+  questions, single-shot), and the reformulation loop (`agent.py`) closes
+  part but not all of that gap (50% with the loop; see
+  `ENGINEERING_JOURNAL.md`). Real embedding-based retrieval, not query
+  expansion, is the actual fix for the remainder — still not built. See
+  `DESIGN.md`'s retrieval decision.
 - **The adversarial proof uses deterministic stand-in engines, not a real
   LLM.** `SafeAnswerEngine` and `BrokenAnswerEngine` prove the *harness*
   (retrieval boundary, citation verification, independent re-checking)

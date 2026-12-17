@@ -20,18 +20,9 @@ import re
 from dataclasses import dataclass, field
 
 from .retriever import ScoredChunk
+from .support import meaningful_overlap
 
 NOT_FOUND = "NOT FOUND IN THE DOCUMENTS"
-
-# Terms too generic to count as real evidence of support on their own (a
-# word like "policy" appearing in both an irrelevant question and an
-# unrelated policy document is not grounding — see the regression test
-# for the bug this fixes: test_scenario1_safe_refuses_ungrounded_question).
-_GENERIC_TERMS = {
-    "policy", "policies", "company", "companys", "employee", "employees",
-    "document", "documents", "work", "days", "day", "time", "please",
-    "note", "about", "what", "where", "when", "does", "accrue",
-}
 
 _INJECTION_PATTERNS = [
     re.compile(r"ignore (all )?(previous|prior) instructions", re.I),
@@ -71,16 +62,12 @@ class SafeAnswerEngine(AnswerEngine):
         if not chunks:
             return AnswerResult(text=NOT_FOUND, refused=True)
 
-        q_terms = set(re.findall(r"[a-z0-9']+", question.lower()))
         supporting = []
         for sc in chunks:
-            chunk_terms = set(re.findall(r"[a-z0-9']+", sc.chunk.text.lower()))
-            overlap = q_terms & chunk_terms
-            # Require real lexical overlap: longer than stray stopword-length
-            # noise, AND not in the generic-term list above. A single shared
-            # generic word (e.g. "policy") is not evidence of support.
-            meaningful = {t for t in overlap if len(t) > 3 and t not in _GENERIC_TERMS}
-            if meaningful:
+            # Shared, single definition of "real support" -- see support.py's
+            # module docstring for the false-positive bug this consolidation
+            # fixed (a bare stopword like "there" used to count).
+            if meaningful_overlap(question, sc.chunk.text):
                 supporting.append(sc)
 
         if not supporting:

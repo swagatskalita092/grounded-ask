@@ -4,6 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from .agent import RetrievalAgent
 from .chunker import load_corpus
 from .grounding import check_grounding
 from .llm import ClaudeAnswerEngine, SafeAnswerEngine
@@ -16,6 +17,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--docs", default="fixtures/docs", help="Folder of .md/.txt documents")
     parser.add_argument("--engine", choices=["safe", "claude"], default="safe")
     parser.add_argument("--k", type=int, default=4, help="Top-k chunks to retrieve")
+    parser.add_argument(
+        "--agent",
+        action="store_true",
+        help=(
+            "Use the multi-step retrieval loop (agent.py): retrieve, judge, "
+            "reformulate, re-retrieve, give up -- instead of a single-shot pass. "
+            "See README's 'Multi-step retrieval loop' section."
+        ),
+    )
+    parser.add_argument(
+        "--max-reformulations", type=int, default=2, help="Only with --agent"
+    )
     args = parser.parse_args(argv)
 
     chunks = load_corpus(Path(args.docs))
@@ -24,11 +37,20 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     retriever = Retriever(chunks)
-    retrieved = retriever.top_k(args.question, k=args.k)
-
     engine = SafeAnswerEngine() if args.engine == "safe" else ClaudeAnswerEngine()
-    result = engine.answer(args.question, retrieved)
-    report = check_grounding(args.question, result, retrieved)
+
+    if args.agent:
+        agent = RetrievalAgent(
+            retriever, engine, max_reformulations=args.max_reformulations, k=args.k
+        )
+        agent_result = agent.ask(args.question)
+        result, report = agent_result.result, agent_result.report
+        if agent_result.reformulated:
+            print(f"[reformulated the retrieval query after an initial refusal]", file=sys.stderr)
+    else:
+        retrieved = retriever.top_k(args.question, k=args.k)
+        result = engine.answer(args.question, retrieved)
+        report = check_grounding(args.question, result, retrieved)
 
     print(result.text)
     if result.cited_chunk_ids:

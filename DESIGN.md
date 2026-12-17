@@ -32,3 +32,18 @@ independently tested with captured output, not just asserted.
 - No PDF/DOCX ingestion in v1 — plain text/markdown files only.
 - No real embedding-based semantic retrieval in v1 (see decision above).
 - No authentication/multi-user support — this is a local CLI, not a hosted service.
+
+## Decisions added later (v1.1 — multi-step retrieval + evaluation)
+
+Added after the initial build and adversarial proof above, in response to
+two concrete gaps named in the README's own "known limitations" and
+"still open" lists: no eval harness beyond hand-picked adversarial
+scenarios, and no multi-step reasoning anywhere in the pipeline.
+
+| Decision | Alternative rejected | Why | Revisit if |
+|---|---|---|---|
+| The reformulation step (`agent.py`) is classical pseudo-relevance-feedback query expansion, not a hidden LLM call | Ask `ClaudeAnswerEngine` to rewrite the query | Keeps the loop deterministic and testable without an API key — same reasoning as the TF-IDF retriever itself. When a real model is configured, the loop's control flow doesn't change, only the final generation step would | Retrieval quality from PRF alone turns out to be the limiting factor and a model-driven rewrite is worth the nondeterminism |
+| The engine's `answer()` call and the independent `check_grounding()` call always receive the real, original question — never the expanded retrieval query | Pass the expanded query through to generation too, since it's "the same question, just reformulated" | The expanded query contains words copied from a candidate chunk. If the engine or grounding checker judged support against that expanded text, a chunk's own borrowed vocabulary would always overlap itself — a tautological, meaningless check. See `agent.py`'s module docstring and `tests/test_agent_loop.py::test_reformulation_does_not_fabricate_support` | N/A — this is a correctness invariant, not a tunable |
+| Expansion terms are chosen by LOWEST document-frequency within the seed pool (rarest/most distinguishing), not highest raw frequency | Pick the most frequent non-stopword terms across the seed chunks | A real bug, found while building this: several near-miss candidate chunks sharing boilerplate language made the most-frequent terms exactly that shared boilerplate, never the one chunk's real distinguishing vocabulary. See `ENGINEERING_JOURNAL.md` | A corpus where frequency-based expansion outperforms rarity-based in practice |
+| The generic-term exclusion list used by both the engine and the grounding checker was consolidated into one shared, stopword-augmented definition (`support.py`) | Keep the two hand-picked, corpus-specific copies that already existed | They were drifting duplicates, and the hand-picked list (`policy`, `company`, ...) was never a real stopword list — a genuine function word like "there" slipped through and caused a false-positive answer, caught by actually running `eval/run_eval.py`. See `ENGINEERING_JOURNAL.md` Bug 3 | N/A |
+| `eval/run_eval.py` is a labeled dataset + automated scorer (accuracy, grounding rate, citation accuracy, by difficulty tag), separate from the adversarial scenario tests | Add more hand-picked adversarial scenarios to `tests/test_adversarial.py` | An adversarial suite proves specific failure modes are caught; it doesn't produce an aggregate, trackable number across a broader labeled set the way a real eval does. Both are kept, for different purposes | N/A |

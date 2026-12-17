@@ -48,3 +48,19 @@ sources" is a classic, easy-to-miss failure.
 Five chosen, not padded further: each targets a named invariant above, and
 adding more without a new invariant behind them would be decoration, per the
 toolkit's own stopping rule.
+
+## Invariant and scenario added for the multi-step retrieval loop (v1.1)
+
+| # | Invariant | Severity | Likelihood |
+|---|---|---|---|
+| 7 | This has failed if adding the reformulation loop (`agent.py`) changes what counts as grounded support for a question — i.e. if expanding the retrieval query ever lets a genuinely ungrounded question get answered where the single-shot pipeline would correctly refuse it. | Critical | Occasional |
+
+This is the single most important thing to prove about the agentic loop:
+that raising recall does not quietly erode the safety invariants (1, 3)
+the rest of this file already names. `tests/test_agent_loop.py`'s
+`test_reformulation_does_not_fabricate_support` is the adversarial test for
+it — a genuinely ungrounded question, run through the loop with a corpus
+specifically built so reformulation will retrieve *something*, must still
+refuse. `eval/run_eval.py`'s full run is the aggregate check: grounding
+rate must not drop when `--agent` is added (it didn't — see
+`ENGINEERING_JOURNAL.md`).
