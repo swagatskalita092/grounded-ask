@@ -28,32 +28,32 @@ python eval/run_eval.py --fail-under 0.85              # exit 1 if accuracy drop
 python eval/run_eval.py --save                         # write a timestamped JSON result to results/
 ```
 
-## Real results on this corpus (2026-12-17, updated after the k-vs-citation-rank fix)
+## Real results on this corpus (2026-12-17, updated after both the single-shot and the agent-loop k-vs-citation-rank fixes)
 
 | Retrieval | Loop | Accuracy | Grounding rate | Citation accuracy | Paraphrase accuracy |
 |---|---|---|---|---|---|
 | TF-IDF | single-shot | 87% (13/15) | 100% | 82% | 0% (0/2) |
-| TF-IDF | PRF reformulation (`--agent`) | 93% (14/15) | 100% | 82% | 50% (1/2) |
+| TF-IDF | PRF reformulation (`--agent`) | 87% (13/15) | 100% | 82% | 0% (0/2) |
 | Embedding | single-shot | 87% (13/15) | 100% | 82% | 0% (0/2) |
-| Embedding | PRF reformulation | 93% (14/15) | 100% | 82% | 50% (1/2) |
+| Embedding | PRF reformulation | 87% (13/15) | 100% | 82% | 0% (0/2) |
 
-Embedding single-shot's own accuracy *dropped* from 93% to 87% as a direct,
-intended result of fixing the k-vs-citation-rank bug (`RISKS.md` invariant
-9): the one paraphrase case that used to "answer" there was citing the
-*wrong* document the whole time, via a coincidental word match on a
-lower-ranked chunk — the engine now correctly refuses that case instead.
-A lower accuracy number from a real fix is still the right trade; the old
-93% was partly built on a wrong citation. Grounding rate holds at 100%
-across all four combinations throughout — the number that actually
-matters. The agent-loop rows are unchanged: reformulation deliberately
-doesn't get the same rank gate (it would break the loop's own
-buried-answer recovery — see the main README and `DESIGN.md`'s v1.3
-table), so the agent loop can still reach the same wrong citation for
-`paraphrase-1` by a different route — the already-documented Phase 2
-precision/recall trade-off, now also reachable via embeddings, one
-reformulation hop later than before. A deliberately-rejected design
-(letting embedding similarity count as grounding, not just retrieval) is
-also documented, with the real numbers that ruled it out. Full write-up,
+All four combinations now converge to the same numbers. Two fixes landed
+back to back: first, the single-shot pipeline stopped citing a
+lower-ranked, coincidentally-overlapping document when the best-ranked one
+has no support (dropping embedding single-shot from 93% to 87%); then the
+agent loop's own version of the same failure mode — reachable one
+reformulation hop later, since a reformulated retrieval pass can't rely on
+rank the way an unreformulated one can — was closed too, by requiring real
+multi-term lexical overlap instead of trusting rank on that pass (dropping
+both `--agent` rows from 93% to 87%). **Neither drop is a regression to
+apologize for — the 93% numbers were never a real win.** Both Phase 2 and
+Phase 3's own write-ups already said the "recovered" paraphrase case was
+citing the *wrong* document the whole time; this just stopped counting
+that as a win. Grounding rate holds at 100% across all four combinations
+throughout, the whole way through every phase of this project — the
+number that actually matters. A deliberately-rejected design (letting
+embedding similarity count as grounding, not just retrieval) is also
+documented, with the real numbers that ruled it out. Full write-up,
 including a real bug this eval run caught in Phase 2 (a bare stopword
 counting as "support"), is in `../ENGINEERING_JOURNAL.md`.
 

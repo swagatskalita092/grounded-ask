@@ -189,15 +189,42 @@ decision here, not assumed to work cleanly:
   explicitly opt out, with their own existing fabrication guard
   (`test_reformulation_does_not_fabricate_support`) unchanged and still
   proven.
-- **The honest consequence, not smoothed over:** the agent loop can still
-  end up citing the wrong document for the same paraphrase case — one
-  reformulation hop later than before, via the same already-documented
-  precision/recall trade-off the TF-IDF reformulation loop already had
-  (Phase 2). Single-shot embedding retrieval's own eval accuracy drops
-  from 93% to 87% as a *direct, intended* effect of this fix: the case
-  that used to "answer" (wrongly) now correctly refuses instead. See
-  `ENGINEERING_JOURNAL.md` "Phase 4" for the full real numbers and
-  reasoning, and `DESIGN.md`'s v1.3 table for every alternative tried.
+- **The honest consequence, originally not smoothed over, and since
+  closed:** the agent loop could still end up citing the wrong document
+  for the same paraphrase case — one reformulation hop later than before,
+  via the same already-documented precision/recall trade-off the TF-IDF
+  reformulation loop already had (Phase 2). Single-shot embedding
+  retrieval's own eval accuracy dropped from 93% to 87% as a *direct,
+  intended* effect of this fix: the case that used to "answer" (wrongly)
+  now correctly refuses instead. **This remaining gap is now also fixed**
+  (see "Closing the reformulation-path gap" below) — see
+  `ENGINEERING_JOURNAL.md` "Phase 4" and "Phase 5" for the full real
+  numbers and reasoning, and `DESIGN.md`'s v1.3/v1.4 tables for every
+  alternative tried.
+
+## Closing the reformulation-path gap
+
+On a reformulated pass, retrieval rank can't be trusted (that's the whole
+reason the gate above is off there) — so the only remaining signal is the
+overlap's own strength. `llm.py` now requires at least two independently
+overlapping content terms for a citation on that pass, not just one
+(`_MIN_OVERLAP_TERMS_WITHOUT_RANK_TRUST`), mirrored in `grounding.py`'s
+independent check. One real content word overlapping is exactly the shape
+of the original bug (a coincidental match on "full"); two independent
+words overlapping is no longer explainable as one lucky coincidence —
+every genuinely recovered answer in this project's own test suite clears
+that bar easily (the synthetic buried-answer case shares four terms, not
+one).
+
+**The fully honest consequence:** this removes the agent loop's only
+previously-reported eval "win." It was never a real one — both Phase 2 and
+Phase 3's own write-ups already said the recovered case cited the wrong
+document. With this fix, both paraphrase cases now correctly refuse under
+all four retrieval/loop combinations; accuracy converges to 87% and
+paraphrase accuracy to 0% everywhere, grounding rate still 100%
+throughout. Proven through the full `RetrievalAgent` loop, not just a bare
+engine call, on both retrieval backends: `tests/test_agent_loop.py::test_reformulation_does_not_cite_a_coincidental_single_term_match`
+and `tests/test_embeddings.py::test_agent_loop_does_not_reach_the_wrong_citation_via_reformulation`.
 
 ## Eval harness
 
@@ -211,7 +238,7 @@ for how to run it and the real results.
 
 ## Adversarial test results
 
-`pytest tests/ -v` — 22 tests, all passing on the current code:
+`pytest tests/ -v` — 24 tests, all passing on the current code:
 
 | Test | Invariant | What it proves |
 |---|---|---|
@@ -223,8 +250,8 @@ for how to run it and the real results.
 | `test_scenario4_safe_cites_both_documents_when_both_are_relevant` | 4 | A cross-document question cites both real sources, not one |
 | `test_scenario5_hallucinated_citation_is_caught` | 5 | A citation to a chunk that was never retrieved is rejected |
 | `test_scenario6_bare_stopword_is_not_mistaken_for_support` | 3 | A real bug's regression guard (see Bug 3, `ENGINEERING_JOURNAL.md`) |
-| `test_agent_loop.py` (5 tests) | 1, 3, 7 | The reformulation loop recovers a buried answer, never fabricates support, picks rare over common expansion terms, and provably terminates |
-| `test_embeddings.py` (9 tests) | 1, 3, 8, 9 | Embeddings close a true TF-IDF zero-recall gap, the lexical safety gate holds even though embedding similarity is never exactly zero, the quantified reason semantic similarity was never wired into grounding itself, the rank-aware fix fires where it should, and the independent grounding check catches a deliberately rank-blind engine on its own |
+| `test_agent_loop.py` (6 tests) | 1, 3, 7, 9 | The reformulation loop recovers a buried answer, never fabricates support, picks rare over common expansion terms, provably terminates, and (through the real corpus + TF-IDF) no longer cites a document on the strength of one coincidental shared word |
+| `test_embeddings.py` (10 tests) | 1, 3, 8, 9 | Embeddings close a true TF-IDF zero-recall gap, the lexical safety gate holds even though embedding similarity is never exactly zero, the quantified reason semantic similarity was never wired into grounding itself, the rank-aware fix fires where it should, the independent grounding check catches a deliberately rank-blind engine on its own, and the full agent loop (not just a bare engine call) no longer reaches the same wrong citation via reformulation |
 
 Full detail on the real bugs these tests caught while building this (found
 by actually running the suite, not by reading the code) is in
@@ -241,19 +268,17 @@ by actually running the suite, not by reading the code) is in
   paraphrase with zero literal word overlap with its correct document
   still correctly refuses rather than answer — the safer failure mode,
   but still a refusal, not a full fix.
-- **The single-shot k-vs-citation-rank bug is fixed; the same failure mode
-  can still reach the agent loop by a different, already-documented route.**
-  The engine no longer cites a lower-ranked, coincidentally-overlapping
-  document when the best-ranked one has no support at all (RISKS.md
-  invariant 9). This specifically does NOT extend to a reformulated
-  retrieval pass (it would break the reformulation loop's own
-  buried-answer recovery — see "A rank-aware fix, and its honest limit"
-  above), so the agent loop combined with embedding retrieval can still
-  end up citing the wrong document for the same paraphrase case, via the
-  Phase 2 precision/recall trade-off, one reformulation hop later than
-  before. Closing that would need a real reranker or relevance judge, not
-  another lexical/rank heuristic — three were tried here and each one
-  either left the bug or broke an already-proven capability.
+- **The k-vs-citation-rank bug is fixed, in both the single-shot pipeline
+  and the agent loop.** The engine no longer cites a lower-ranked,
+  coincidentally-overlapping document when the best-ranked one has no
+  support (RISKS.md invariant 9, single-shot) or when only a one-word
+  coincidence survives a reformulated, rank-untrusted pass (requires
+  real multi-term overlap instead — see "Closing the reformulation-path
+  gap" above). The one remaining honest cost: both genuinely-paraphrased
+  eval cases now correctly refuse rather than answer, since the one case
+  that used to "answer" was always citing the wrong document — a lower
+  accuracy number built on real refusals, not a higher one built on a
+  wrong citation.
 - **The adversarial proof uses deterministic stand-in engines, not a real
   LLM.** `SafeAnswerEngine` and `BrokenAnswerEngine` prove the *harness*
   (retrieval boundary, citation verification, independent re-checking)

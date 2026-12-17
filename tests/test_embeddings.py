@@ -187,6 +187,25 @@ def test_rank_ignoring_engine_is_caught_by_the_independent_grounding_check(embed
     assert any("top-ranked retrieved chunk has no lexical support" in p for p in report.problems)
 
 
+def test_agent_loop_does_not_reach_the_wrong_citation_via_reformulation(embedding_retriever):
+    """Phase 4's named gap, closed: the single-shot fix above
+    (test_embedding_retrieval_at_default_k_now_refuses_instead_of_miscites)
+    only applies on an unreformulated pass. Before llm.py gained a
+    multi-term floor for rank-untrusted (reformulated) passes, the full
+    RetrievalAgent loop reached the SAME wrong citation
+    (vacation_policy.md, via the coincidental word "full") one
+    reformulation hop later than the single-shot bug used to. This proves
+    the full loop -- not just a bare engine.answer() call -- now correctly
+    gives up instead."""
+    from groundedask.agent import RetrievalAgent
+
+    agent = RetrievalAgent(embedding_retriever, SafeAnswerEngine(), max_reformulations=2)
+    result = agent.ask(PARAPHRASE_Q)
+    assert result.result.refused is True
+    assert result.result.cited_chunk_ids == []
+    assert result.report.ok
+
+
 def test_why_semantic_similarity_was_not_wired_into_the_grounding_check(embedding_retriever):
     """The quantified reason, not an assertion. The real, precise finding
     (a first version of this test overclaimed "higher than ALL genuine

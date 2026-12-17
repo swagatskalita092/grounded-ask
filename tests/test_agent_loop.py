@@ -141,3 +141,39 @@ def test_loop_terminates_within_max_reformulations():
     result = agent.ask(_UNRELATED_QUESTION)
     reformulate_steps = [s for s in result.steps if s.action == "reformulated"]
     assert len(reformulate_steps) <= 2
+
+
+def test_reformulation_does_not_cite_a_coincidental_single_term_match():
+    """The Phase 4 gap, closed: with the rank gate off on a reformulated
+    pass (required for the test above to pass -- the loop's whole value is
+    recovering an answer that ISN'T top-ranked), the only remaining defense
+    against a weak, coincidental lexical match is the overlap's own
+    strength. This uses the REAL fixtures/docs corpus (not the synthetic
+    one above) and TF-IDF retrieval -- the exact combination that used to
+    "recover" an answer to "Can I telecommute full time without needing
+    anyone's sign-off?" by citing vacation_policy.md on the strength of one
+    shared word, "full", with vacation_policy's "Full-time employees...".
+    After requiring >=2 overlapping terms on a rank-untrusted pass
+    (llm.py's _MIN_OVERLAP_TERMS_WITHOUT_RANK_TRUST), the loop correctly
+    gives up instead."""
+    from pathlib import Path
+
+    from groundedask.chunker import load_corpus
+    from groundedask.retriever import Retriever
+
+    real_chunks = load_corpus(Path(__file__).parent.parent / "fixtures" / "docs")
+    real_retriever = Retriever(real_chunks)
+    agent = RetrievalAgent(real_retriever, SafeAnswerEngine(), max_reformulations=2)
+    question = "Can I telecommute full time without needing anyone's sign-off?"
+    result = agent.ask(question)
+    assert result.result.refused is True
+    assert result.result.cited_chunk_ids == []
+    assert result.report.ok
+    # Confirms this isn't passing by accident (e.g. reformulation finding
+    # nothing at all) -- the loop really did retrieve vacation_policy.md on
+    # the reformulated pass and still correctly declined to cite it.
+    assert any(
+        "vacation_policy.md#0" in s.retrieved_ids
+        for s in result.steps
+        if s.action == "reformulated"
+    )

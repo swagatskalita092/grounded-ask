@@ -112,10 +112,18 @@ proves `grounding.py`'s independent half of the check catches a
 deliberately rank-blind engine on its own, not just that the fixed
 engine happens to avoid the bug.
 
-**Named, not hidden: this does not close the gap for the agent loop
-itself.** With the gate off during reformulation (by design, see above),
-the reformulation path can still end up citing a weakly-supported wrong
-document — the same already-documented Phase 2 precision/recall
-trade-off, now also reachable via the embedding backend, one
-reformulation hop later than before. See `ENGINEERING_JOURNAL.md`
-"Phase 4" for the real, measured eval numbers this produces.
+**Follow-up (v1.4): the reformulation-path gap named above is now also
+closed.** On a reformulated pass, where rank can no longer be trusted,
+citation now requires at least two independently overlapping content
+terms (`llm.py`'s `_MIN_OVERLAP_TERMS_WITHOUT_RANK_TRUST`), not just one —
+a single shared word is exactly the kind of coincidence that caused this
+whole invariant to exist. `grounding.py`'s independent check applies the
+same floor. Proven both ways:
+`tests/test_agent_loop.py::test_reformulation_does_not_cite_a_coincidental_single_term_match`
+(real fixture corpus, TF-IDF, through the full `RetrievalAgent` loop) and
+`tests/test_embeddings.py::test_agent_loop_does_not_reach_the_wrong_citation_via_reformulation`
+(same, embedding backend). Honest, measured consequence: this removes the
+eval harness's only previously-reported paraphrase "win" — it was never a
+real one (both Phase 2 and Phase 3 already said the recovered case cited
+the wrong document). All four retrieval/loop combinations now converge to
+the same, more honest numbers (see `ENGINEERING_JOURNAL.md` "Phase 5").

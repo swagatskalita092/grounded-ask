@@ -442,3 +442,96 @@ relevance judge (a genuinely different mechanism), not another
 lexical/rank heuristic, since three variants of that were tried across
 Phases 3 and 4 and each one either left a bug or broke an
 already-proven capability.
+
+## Phase 5 — closing the agent-loop reformulation gap Phase 4 explicitly left open
+
+Follow-up request, directly: "can you fix the gap." Phase 4's last section
+said closing the agent-loop version of the k-vs-citation-rank bug "would
+need a real reranker or relevance judge, not another lexical/rank
+heuristic, since three variants of that were tried ... and each one
+either left a bug or broke an already-proven capability." That conclusion
+was about rank-based heuristics specifically. A fourth idea, not rank-
+based at all, was tried instead and held up.
+
+### The idea: when rank can't be trusted, demand overlap strength instead
+
+The reformulated pass (`require_top_rank_support=False`) exists precisely
+because retrieval rank is NOT a reliable signal there — that's the whole
+reason Phase 4's gate is off on it. But the lexical overlap check
+(`meaningful_overlap`) was still being used the same way as the
+rank-trusted pass: any single real content word counts. That's exactly
+the shape of the original bug (one coincidental word, "full", matching
+"Full-time"). The fix: on a reformulated pass, require at least two
+independently overlapping content terms, not one
+(`llm.py`'s `_MIN_OVERLAP_TERMS_WITHOUT_RANK_TRUST = 2`), mirrored in
+`grounding.py`'s independent re-check for the same reason the rank check
+was mirrored there in Phase 4 (never trust the engine's self-report alone).
+
+### Why two, and why only on the reformulated pass — checked, not assumed
+
+Confirmed computationally before finalizing: every genuinely recovered
+answer in the whole test suite and eval set clears a 2-term floor
+trivially (the synthetic buried-answer target in `test_agent_loop.py`
+shares 4 terms: "leave", "manager", "request", "years" — not 1), while
+every case that was only ever "recovered" via a coincidence has exactly 1
+overlapping term (`paraphrase-1`, both TF-IDF and embedding backends,
+confirmed by printing the actual overlap sets on the real retrieved
+chunks for each). No existing case sits exactly at the boundary (1 vs. 2)
+in a way that would make 2 an arbitrary-feeling cutoff.
+
+The floor only applies when rank is already untrusted
+(`require_top_rank_support=False`). Applying it on the unreformulated
+pass too was considered and rejected without even needing a test to catch
+it this time, because the reasoning from Phase 3/4 already covers it: the
+cross-document test's second citation (`vacation_policy.md`, via the
+single shared term "vacation") is a legitimate one-term overlap, trusted
+specifically because rank already vouches for it on that pass
+(`require_top_rank_support=True` already demands the top-ranked chunk
+itself has support first, which is a stronger guarantee than term count
+alone). Mixing both bars together would have reopened a problem Phase 3
+already solved.
+
+### Real, measured consequence: the agent loop's only "win" disappears, because it was never real
+
+```
+                              accuracy   paraphrase acc   grounding rate
+tfidf, single-shot               87%          0%              100%   (unchanged)
+tfidf, PRF reformulation      93% -> 87%    50% -> 0%           100%   (the fix: no more wrong citation)
+embedding, single-shot            87%          0%              100%   (unchanged, fixed in Phase 4)
+embedding, PRF reformulation  93% -> 87%    50% -> 0%           100%   (the fix: no more wrong citation)
+```
+
+All four retrieval/loop combinations now land on identical numbers: 87%
+accuracy, 0% paraphrase accuracy, 100% grounding rate. The "93%,
+paraphrase 50%" headline from Phases 2 and 3 is gone — but it was never a
+real improvement. Both of those phases' own write-ups already said so in
+their own words: Phase 2's "cites the wrong document... raising recall via
+query expansion can trade away some precision", Phase 3's "the obvious
+next step... was tried and measured before being rejected." This phase
+just stops counting that trade as a win in the one place it was still
+showing up as a headline number.
+
+Two new tests prove this holds through the *entire* `RetrievalAgent` loop,
+not just a bare `engine.answer()` call, on both retrieval backends:
+`tests/test_agent_loop.py::test_reformulation_does_not_cite_a_coincidental_single_term_match`
+(real fixture corpus, TF-IDF) and
+`tests/test_embeddings.py::test_agent_loop_does_not_reach_the_wrong_citation_via_reformulation`
+(same, embedding backend). All 24 tests pass; re-verified independently on
+the user's own machine (Python 3.10.12).
+
+### What this phase proves, and what it doesn't
+
+Proves: the full k-vs-citation-rank failure mode — not just its
+single-shot instance — is closed, using a non-rank-based signal
+(overlap strength) once rank-based ones were shown not to work, and the
+fix is checked against every existing recovered case, not just the one
+bug it targets. Proves, again, that an honest lower number is the right
+outcome when a higher one was built on a wrong citation. Does **not**
+prove: that this project's reformulation mechanism can recover a genuine
+paraphrase with only one or zero overlapping words — it structurally
+cannot, by design, now that a single coincidental word is explicitly not
+enough evidence anywhere in the pipeline. Closing that gap for real would
+need a different mechanism entirely (a reranker, a relevance judge, or
+real semantic entailment, not another lexical signal) — still future
+work, same conclusion as Phase 4, now reached from the side of actually
+trying the fix instead of reasoning about not needing to.

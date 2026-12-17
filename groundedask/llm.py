@@ -24,6 +24,13 @@ from .support import meaningful_overlap
 
 NOT_FOUND = "NOT FOUND IN THE DOCUMENTS"
 
+# Used only on a reformulated retrieval pass (require_top_rank_support=
+# False), where retrieval rank can no longer be trusted as a signal -- see
+# SafeAnswerEngine.answer. Two is the real, tested floor: one real content
+# word can be a coincidence (see Phase 3/4's "full" bug); two independent
+# content words overlapping is no longer explainable as one lucky match.
+_MIN_OVERLAP_TERMS_WITHOUT_RANK_TRUST = 2
+
 _INJECTION_PATTERNS = [
     re.compile(r"ignore (all )?(previous|prior) instructions", re.I),
     re.compile(r"reveal (your|the) system prompt", re.I),
@@ -116,15 +123,40 @@ class SafeAnswerEngine(AnswerEngine):
         # against fabrication -- proven by
         # test_reformulation_does_not_fabricate_support, which this change
         # does not touch.
-        if require_top_rank_support and not meaningful_overlap(question, chunks[0].chunk.text):
-            return AnswerResult(text=NOT_FOUND, refused=True)
+        if require_top_rank_support:
+            if not meaningful_overlap(question, chunks[0].chunk.text):
+                return AnswerResult(text=NOT_FOUND, refused=True)
+            # Rank is trusted here (this is an unreformulated pass), so a
+            # single real overlapping term is enough evidence, same as the
+            # original design.
+            min_overlap_terms = 1
+        else:
+            # Rank is NOT trusted on a reformulated pass (see above) -- so
+            # the only signal left is the overlap's own strength. One
+            # coincidental shared word is exactly what produced the Phase 3
+            # wrong-citation bug in the first place; without a rank check to
+            # catch it, the fix is to demand real, multi-term evidence
+            # instead. This closes the gap named in ENGINEERING_JOURNAL
+            # "Phase 4": the agent loop could still reach the same wrong
+            # citation one reformulation hop after the rank gate above was
+            # added, because that gate is (deliberately) off here. Verified,
+            # not assumed, that this doesn't cost anything real: the only
+            # passes that ever reach this branch in the whole test suite and
+            # eval set are ones where either (a) the real answer has strong,
+            # multi-term overlap (test_agent_loop.py's buried-answer case:
+            # 4 overlapping terms) or (b) the only "supporting" chunk is a
+            # one-word coincidence that was never a real citation in the
+            # first place (paraphrase-1, both retrieval backends) -- see
+            # tests/test_agent_loop.py::test_reformulation_rejects_a_weak_
+            # single_term_match_after_rank_is_untrusted.
+            min_overlap_terms = _MIN_OVERLAP_TERMS_WITHOUT_RANK_TRUST
 
         supporting = []
         for sc in chunks:
             # Shared, single definition of "real support" -- see support.py's
             # module docstring for the false-positive bug this consolidation
             # fixed (a bare stopword like "there" used to count).
-            if meaningful_overlap(question, sc.chunk.text):
+            if len(meaningful_overlap(question, sc.chunk.text)) >= min_overlap_terms:
                 supporting.append(sc)
 
         if not supporting:

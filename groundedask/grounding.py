@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .llm import AnswerResult, NOT_FOUND
+from .llm import AnswerResult, NOT_FOUND, _MIN_OVERLAP_TERMS_WITHOUT_RANK_TRUST
 from .retriever import ScoredChunk
 from .support import meaningful_overlap
 
@@ -59,9 +59,17 @@ def check_grounding(
     # Independent re-check: does ANY cited chunk actually, lexically
     # support this specific question? This does not trust the engine's
     # own judgment, by design — see module docstring.
+    #
+    # On a reformulated pass (require_top_rank_support=False), the bar is
+    # independently raised to the same multi-term floor SafeAnswerEngine
+    # itself now applies there (llm.py's _MIN_OVERLAP_TERMS_WITHOUT_RANK_
+    # TRUST) -- rank can't be trusted to vouch for a weak single-term match
+    # on that pass, so a different, less careful engine citing one isn't
+    # let through just because *something* technically overlaps.
     if result.cited_chunk_ids and retrieved:
+        min_terms = 1 if require_top_rank_support else _MIN_OVERLAP_TERMS_WITHOUT_RANK_TRUST
         any_supported = any(
-            meaningful_overlap(question, retrieved_by_id[cid].chunk.text)
+            len(meaningful_overlap(question, retrieved_by_id[cid].chunk.text)) >= min_terms
             for cid in result.cited_chunk_ids
             if cid in retrieved_by_id
         )
@@ -69,6 +77,11 @@ def check_grounding(
             problems.append(
                 "no cited chunk has real lexical support for the question "
                 "(answer looks confident but nothing it cites actually backs it)"
+                if require_top_rank_support
+                else "no cited chunk has strong-enough (multi-term) lexical "
+                "support for the question on this reformulated, rank-"
+                "untrusted pass (answer relies on a weak, possibly "
+                "coincidental single-term overlap)"
             )
 
     # Independent re-check of RANK, not just presence: does the single
