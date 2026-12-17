@@ -27,9 +27,14 @@ assertion — that a deliberately-designed system resists both.
 
 1. **Chunking** (`chunker.py`) splits `.md`/`.txt` files into paragraph-sized
    chunks, each with a stable id (`filename.md#0`, `#1`, ...).
-2. **Retrieval** (`retriever.py`) scores chunks against a question with
-   plain keyword/TF-IDF math — deterministic, no embedding API, no network
-   call. See `DESIGN.md` for why.
+2. **Retrieval** — pluggable (`--retrieval`), two real backends:
+   - `retriever.py` (default): deterministic keyword/TF-IDF math, no
+     dependency, no network call. See `DESIGN.md` for why this stayed the
+     default.
+   - `embeddings.py` (`--retrieval embedding`): real dense retrieval —
+     `fastembed` + `BAAI/bge-small-en-v1.5`, cosine similarity. Closes a
+     real recall gap TF-IDF cannot (see "Semantic retrieval" below). Needs
+     network on first use to download the model (~130MB, cached after).
 3. **Generation** (`llm.py`) answers using only the retrieved chunks, behind
    one `AnswerEngine` interface with three implementations:
    - `SafeAnswerEngine` — the real design: requires genuine lexical support
@@ -66,10 +71,12 @@ this" case on record, not just an "it passes" case.
 ```bash
 pip install -r requirements.txt
 python -m groundedask.cli "How many vacation days do full-time employees get?" --docs fixtures/docs
-python -m groundedask.cli "your question" --docs fixtures/docs --agent  # multi-step loop
+python -m groundedask.cli "your question" --docs fixtures/docs --agent               # multi-step loop
+python -m groundedask.cli "your question" --docs fixtures/docs --retrieval embedding  # real embeddings
 python -m pytest tests/ -v
-python eval/run_eval.py              # labeled eval, single-shot
-python eval/run_eval.py --agent      # labeled eval, with the reformulation loop
+python eval/run_eval.py                           # labeled eval, TF-IDF, single-shot
+python eval/run_eval.py --agent                    # + the reformulation loop
+python eval/run_eval.py --retrieval embedding       # + real embeddings instead
 ```
 
 Real captured output from this exact fixture corpus (`fixtures/docs/`,
@@ -128,18 +135,50 @@ passes — both reported honestly in `ENGINEERING_JOURNAL.md` and
 caught a real pre-existing bug (a bare stopword counted as "support") —
 also in `ENGINEERING_JOURNAL.md`.
 
+## Semantic retrieval
+
+`embeddings.py`'s `EmbeddingRetriever` (`--retrieval embedding`) replaces
+TF-IDF's keyword scoring with real dense retrieval: `fastembed` +
+`BAAI/bge-small-en-v1.5`, cosine similarity. **The real, measured win:**
+TF-IDF retrieves *nothing at all* for "Can I telecommute full time without
+needing anyone's sign-off?" (zero shared tokens with the real answer) —
+embedding retrieval correctly ranks the right document first
+(`tests/test_embeddings.py`).
+
+**What this does not do, and why that was a deliberate choice, not an
+oversight:** the grounding check (`support.py`) stays strictly lexical.
+The obvious next step — let embedding similarity count as evidence of
+support, not just a retrieval signal — was tried and measured before
+being rejected: a question this project has always correctly refused
+("Does pet insurance accrue the same way as vacation days?") scores a
+*higher* cosine similarity against its nearest real document (0.73) than
+a genuine paraphrase scores against its correct one (0.65). No single
+threshold admits the real paraphrase while rejecting the wrong question.
+Shipping that would have traded "refuses what it can't verify" for
+"answers confidently, sometimes wrongly" — the opposite of this
+project's purpose. Full numbers and the test that proves it:
+`tests/test_embeddings.py::test_why_semantic_similarity_was_not_wired_into_the_grounding_check`,
+`DESIGN.md`'s "Decision NOT made" entry, `ENGINEERING_JOURNAL.md` Phase 3.
+
+Also named honestly, not hidden: at the default k, the engine's per-chunk
+lexical scan can still cite the *wrong* document via a coincidental word
+match even when embeddings correctly rank the right one first — a real,
+still-open interaction between retrieval rank and engine citation logic
+(`ENGINEERING_JOURNAL.md` Phase 3).
+
 ## Eval harness
 
 `eval/run_eval.py` is a labeled 15-question set scored for outcome
 correctness, citation correctness, and grounding rate, broken down by
 difficulty — different from the adversarial suite below, which proves five
 *specific* hand-picked failure modes are caught rather than measuring an
-aggregate number. See `eval/README.md` for how to run it and the real
-results.
+aggregate number. Runs against all four retrieval/loop combinations
+(TF-IDF/embedding × single-shot/reformulation-loop). See `eval/README.md`
+for how to run it and the real results.
 
 ## Adversarial test results
 
-`pytest tests/ -v` — 13 tests, all passing on the current code:
+`pytest tests/ -v` — 20 tests, all passing on the current code:
 
 | Test | Invariant | What it proves |
 |---|---|---|
@@ -152,6 +191,7 @@ results.
 | `test_scenario5_hallucinated_citation_is_caught` | 5 | A citation to a chunk that was never retrieved is rejected |
 | `test_scenario6_bare_stopword_is_not_mistaken_for_support` | 3 | A real bug's regression guard (see Bug 3, `ENGINEERING_JOURNAL.md`) |
 | `test_agent_loop.py` (5 tests) | 1, 3, 7 | The reformulation loop recovers a buried answer, never fabricates support, picks rare over common expansion terms, and provably terminates |
+| `test_embeddings.py` (7 tests) | 1, 3, 8 | Embeddings close a true TF-IDF zero-recall gap, the lexical safety gate holds even though embedding similarity is never exactly zero, and the quantified reason semantic similarity was never wired into grounding itself |
 
 Full detail on the real bugs these tests caught while building this (found
 by actually running the suite, not by reading the code) is in
@@ -159,15 +199,18 @@ by actually running the suite, not by reading the code) is in
 
 ## Known limitations (documented, not fixed)
 
-- **Retrieval is keyword-based, not semantic.** A question using a genuine
-  synonym for a document's wording (e.g. "holiday" instead of "vacation")
-  will retrieve nothing. This used to say "not tested further here" — it
-  now is: `eval/run_eval.py` measures it directly (0% on paraphrase
-  questions, single-shot), and the reformulation loop (`agent.py`) closes
-  part but not all of that gap (50% with the loop; see
-  `ENGINEERING_JOURNAL.md`). Real embedding-based retrieval, not query
-  expansion, is the actual fix for the remainder — still not built. See
-  `DESIGN.md`'s retrieval decision.
+- **TF-IDF retrieval is keyword-based, not semantic — but this is now
+  genuinely optional, not a fixed limit.** `--retrieval embedding` adds
+  real dense retrieval (`embeddings.py`) that closes a true zero-recall
+  gap TF-IDF cannot reach (measured: 0% → 50% paraphrase accuracy). What
+  remains a real, honest limit even with embeddings: the grounding check
+  stays strictly lexical by deliberate, measured choice (see "Semantic
+  retrieval" above), so a genuine paraphrase with zero literal word
+  overlap with its correct document still correctly refuses rather than
+  answer — the safer failure mode, but still a refusal, not a full fix.
+  And at the default k, the engine's citation logic can still name the
+  wrong document despite embeddings ranking the right one first — a real,
+  separate, still-open interaction (`ENGINEERING_JOURNAL.md` Phase 3).
 - **The adversarial proof uses deterministic stand-in engines, not a real
   LLM.** `SafeAnswerEngine` and `BrokenAnswerEngine` prove the *harness*
   (retrieval boundary, citation verification, independent re-checking)

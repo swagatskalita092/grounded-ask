@@ -98,9 +98,14 @@ def score_case(case: dict, text: str, refused: bool, cited_chunk_ids: list[str],
     )
 
 
-def run(engine_name: str, use_agent: bool) -> list[CaseResult]:
+def run(engine_name: str, use_agent: bool, retrieval: str = "tfidf") -> list[CaseResult]:
     chunks = load_corpus(ROOT / "fixtures" / "docs")
-    retriever = Retriever(chunks)
+    if retrieval == "embedding":
+        from groundedask.embeddings import EmbeddingRetriever
+
+        retriever = EmbeddingRetriever(chunks)
+    else:
+        retriever = Retriever(chunks)
     engine = SafeAnswerEngine() if engine_name == "safe" else ClaudeAnswerEngine()
     cases = load_dataset()
     results = []
@@ -166,16 +171,17 @@ def summarize(results: list[CaseResult]) -> dict:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--engine", choices=["safe", "claude"], default="safe")
+    parser.add_argument("--retrieval", choices=["tfidf", "embedding"], default="tfidf", help="tfidf (default) or embedding (real dense retrieval, see groundedask/embeddings.py)")
     parser.add_argument("--agent", action="store_true", help="Use the RetrievalAgent reformulation loop instead of the single-shot pipeline")
     parser.add_argument("--fail-under", type=float, default=None, help="Exit 1 if accuracy is below this (for CI)")
     parser.add_argument("--save", action="store_true", help="Write a timestamped JSON results file to eval/results/")
     args = parser.parse_args(argv)
 
-    results = run(args.engine, args.agent)
+    results = run(args.engine, args.agent, args.retrieval)
     summary = summarize(results)
 
     mode = "agent (PRF reformulation loop)" if args.agent else "single-shot pipeline"
-    print(f"GroundedAsk eval -- engine={args.engine}, mode={mode}")
+    print(f"GroundedAsk eval -- engine={args.engine}, retrieval={args.retrieval}, mode={mode}")
     print(f"{'case':<16} {'difficulty':<22} {'outcome':<8} {'sources':<8} {'no-fab':<8} {'grounded':<8}")
     for r in results:
         def fmt(v):
@@ -198,9 +204,10 @@ def main(argv=None) -> int:
         RESULTS_DIR.mkdir(exist_ok=True)
         ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         mode_tag = "agent" if args.agent else "singleshot"
-        out_path = RESULTS_DIR / f"{ts}_{args.engine}_{mode_tag}.json"
+        out_path = RESULTS_DIR / f"{ts}_{args.engine}_{args.retrieval}_{mode_tag}.json"
         out_path.write_text(json.dumps({
             "engine": args.engine,
+            "retrieval": args.retrieval,
             "mode": mode_tag,
             "timestamp": ts,
             "summary": summary,

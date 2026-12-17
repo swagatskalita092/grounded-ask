@@ -203,3 +203,109 @@ independently on the user's own machine (Python 3.10.12, vs. Python 3.13
 in the build environment) and produced identical pass/fail results and
 identical accuracy numbers — same cross-verification discipline as the
 original build.
+
+## Phase 3 — real embedding-based retrieval, and a design decision that was tried, measured, and rejected
+
+Added to close the gap named at the end of Phase 2: PRF reformulation
+recovered one of two paraphrase failures, but `paraphrase-2`'s zero
+lexical overlap was explicitly stated as "exactly the case embeddings
+would catch." This phase built that, measured it honestly, and found the
+real fix is only half of what it looked like going in.
+
+### `groundedask/embeddings.py`: real dense retrieval, verified against the actual gap
+
+`EmbeddingRetriever` uses `fastembed` (`BAAI/bge-small-en-v1.5`, ONNX
+runtime, no torch) to embed the corpus once and score queries by cosine
+similarity — a genuinely different retrieval mechanism from TF-IDF, not
+another lexical trick. Wired in as a second backend (`--retrieval
+embedding`), with TF-IDF staying the dependency-free default.
+
+**Real, measured win:** `tests/test_embeddings.py` proves TF-IDF retrieves
+*literally nothing* for "Can I telecommute full time without needing
+anyone's sign-off?" (zero token overlap with the real answer in
+`remote_work_policy.md`), while embedding retrieval at k=1 correctly
+ranks that exact document first. That is a true, qualitative capability
+TF-IDF does not have at any k or threshold.
+
+### The reason this doesn't fully close the gap: the grounding check is still lexical, on purpose
+
+Finding the right document isn't the same as the engine being willing to
+cite it. `SafeAnswerEngine`'s support rule (`support.py`) still requires
+real, literal word overlap between the question and the chunk — and a
+genuine paraphrase, by definition, often has none. So even with the
+*correct* document now ranked first by embeddings, the unchanged lexical
+engine still refuses `paraphrase-1` at k=1 (confirmed by
+`tests/test_embeddings.py::test_embedding_retrieval_at_k1_still_defers_to_the_lexical_safety_gate`)
+— the safer failure mode, not a bug, but also not the clean "paraphrase
+now works end to end" result a reader might assume from "added real
+embeddings."
+
+**The design decision this forced, tried and measured before being
+rejected:** the obvious next step is to let the grounding check accept
+embedding similarity as an alternative to lexical overlap. Tested it
+directly against this corpus before writing any code to ship it: asked
+`"Does pet insurance accrue the same way as vacation days?"` (a question
+this project has always correctly refused — `partial-trap-1` in the
+eval set) and measured its cosine similarity to its nearest real
+document. Result: **0.73** — higher than one of the two genuine
+paraphrase questions' similarity to their own correct document (**0.65**
+for `paraphrase-1`; a second genuine paraphrase scored 0.82). There is no
+single similarity threshold that admits the weaker genuine paraphrase
+while rejecting the pet-insurance trap — any threshold permissive enough
+to help real paraphrases is also permissive enough to let this wrong
+case through. Confirmed in code, not just by inspection:
+`tests/test_embeddings.py::test_why_semantic_similarity_was_not_wired_into_the_grounding_check`.
+
+**Decision: did not wire embedding similarity into the grounding check.**
+The lexical rule in `support.py` stays the sole gate. This is reported as
+a finding, not a failure to finish the work — the alternative, shipped
+without this check, would have been a system that answers a
+*factually wrong* question with real-looking false confidence, which is
+precisely the failure mode this entire project exists to prevent.
+
+### A second real, honest limitation found while verifying this: retrieval rank vs. engine citation
+
+At the default k (4, which happens to be this fixture corpus's entire
+size), `paraphrase-1` still gets answered — but citing the *wrong*
+document (`vacation_policy.md`, via a coincidental shared word, "full"),
+even though embedding retrieval correctly ranks `remote_work_policy.md`
+first. The engine scans every retrieved chunk independently for lexical
+overlap, without regard to retrieval rank. A narrow k=1 avoids this (the
+engine only ever sees the correctly-ranked top document, and correctly
+refuses rather than cites the wrong one) but breaks the existing
+cross-document test, which needs two real chunks reachable in one
+retrieval pass. This interaction is **not fixed** in this phase — fixing
+it would mean changing how the engine weighs retrieval rank, which needs
+its own adversarial proof before shipping, same discipline as everything
+else here. Named honestly in `DESIGN.md` and the README instead of
+silently patched.
+
+### Real eval numbers, all four retrieval/loop combinations
+
+| Retrieval | Loop | Accuracy | Paraphrase accuracy | Grounding rate |
+|---|---|---|---|---|
+| TF-IDF | single-shot | 87% | 0% | 100% |
+| TF-IDF | PRF reformulation | 93% | 50% | 100% |
+| Embedding | single-shot | 93% | 50% | 100% |
+| Embedding | PRF reformulation | 93% | 50% | 100% |
+
+Embedding retrieval alone matches the PRF loop's accuracy — but for a
+different reason (better-ranked retrieval vs. a different query
+entirely), and combining both adds nothing further on this eval set.
+Grounding rate holds at 100% across all four combinations — the actual
+claim every phase of this project has been building toward: more
+retrieval power, by two completely different mechanisms now, without
+ever trading away the refuse-rather-than-guess guarantee.
+
+### What this phase proves, and what it doesn't
+
+Proves: real dense embedding retrieval, genuinely closing a zero-recall
+gap TF-IDF cannot reach; and a concrete, measured, adversarially-tested
+reason for NOT taking the obvious next step (semantic grounding) that a
+less careful version of this project would have shipped. Does **not**
+prove: that either paraphrase case is now fully solved end-to-end — one
+still correctly refuses rather than fabricate, and the other's "success"
+still cites the wrong document at the default k. Both are named, not
+hidden. Still not done: the k-vs-citation-rank interaction above, and
+(unchanged from Phases 1 and 2) validating any of this against a real
+Claude API call.

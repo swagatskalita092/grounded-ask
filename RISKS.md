@@ -64,3 +64,23 @@ specifically built so reformulation will retrieve *something*, must still
 refuse. `eval/run_eval.py`'s full run is the aggregate check: grounding
 rate must not drop when `--agent` is added (it didn't — see
 `ENGINEERING_JOURNAL.md`).
+
+## Invariant added for real embedding-based retrieval (v1.2)
+
+| # | Invariant | Severity | Likelihood |
+|---|---|---|---|
+| 8 | This has failed if switching retrieval from TF-IDF to real embeddings (`embeddings.py`) ever lets a genuinely ungrounded question get answered — e.g. because embedding similarity is never exactly zero, unlike TF-IDF, which can retrieve nothing at all for an out-of-corpus question. | Critical | Occasional |
+
+Embeddings change what gets *retrieved*; invariant 8 is the check that
+this never changes what counts as grounded *support*. Proven in
+`tests/test_embeddings.py::test_lexical_safety_gate_holds_under_embedding_retrieval`,
+parametrized over three genuinely ungrounded real questions — each one
+retrieves a full, nonzero-similarity candidate set under embeddings, and
+still correctly refuses, because the lexical support check (unchanged)
+is what actually gates the answer, not whether retrieval returned
+anything. A fifth adversarial finding came out of testing this: a
+topically-related-but-wrong question in this corpus scores HIGHER
+cosine similarity than a genuine paraphrase does — the concrete, measured
+reason embedding similarity was deliberately never wired into the
+grounding check itself (see `DESIGN.md`'s "Decision NOT made" entry and
+`ENGINEERING_JOURNAL.md`).

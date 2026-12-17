@@ -2,3 +2,11 @@ pytest>=8.0
 # anthropic is optional, only needed for --engine claude (not exercised
 # in this build; see DESIGN.md and ENGINEERING_JOURNAL.md)
 anthropic>=0.40.0; extra == "claude"
+# fastembed + numpy are only needed for --retrieval embedding
+# (groundedask/embeddings.py). The default --retrieval tfidf has no
+# dependency beyond pytest and never imports either. fastembed downloads a
+# small (~130MB) ONNX model from Hugging Face Hub on first use -- the one
+# place in this project that needs network access, unlike the rest of the
+# pipeline (see DESIGN.md).
+fastembed>=0.3.0
+numpy>=1.24

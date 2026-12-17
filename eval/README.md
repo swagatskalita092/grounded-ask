@@ -19,28 +19,38 @@ before this was added (see the project README's former "still open" list).
 ## Running it
 
 ```bash
-python eval/run_eval.py                    # single-shot pipeline, safe engine
-python eval/run_eval.py --agent             # with the PRF reformulation loop (agent.py)
-python eval/run_eval.py --engine claude     # real model, needs GROUNDEDASK_API_KEY
-python eval/run_eval.py --fail-under 0.85   # exit 1 if accuracy drops below this (used in CI)
-python eval/run_eval.py --save              # write a timestamped JSON result to results/
+python eval/run_eval.py                              # TF-IDF, single-shot, safe engine
+python eval/run_eval.py --agent                       # TF-IDF + the PRF reformulation loop (agent.py)
+python eval/run_eval.py --retrieval embedding          # real embeddings (fastembed), single-shot
+python eval/run_eval.py --retrieval embedding --agent  # embeddings + the reformulation loop
+python eval/run_eval.py --engine claude                # real model, needs GROUNDEDASK_API_KEY
+python eval/run_eval.py --fail-under 0.85              # exit 1 if accuracy drops below this (used in CI)
+python eval/run_eval.py --save                         # write a timestamped JSON result to results/
 ```
 
 ## Real results on this corpus (2026-12-17)
 
-| Mode | Accuracy | Grounding rate | Citation accuracy | Paraphrase accuracy |
-|---|---|---|---|---|
-| Single-shot pipeline | 87% (13/15) | 100% | 82% | 0% (0/2) |
-| With the reformulation loop (`--agent`) | 93% (14/15) | 100% | 82% | 50% (1/2) |
+| Retrieval | Loop | Accuracy | Grounding rate | Citation accuracy | Paraphrase accuracy |
+|---|---|---|---|---|---|
+| TF-IDF | single-shot | 87% (13/15) | 100% | 82% | 0% (0/2) |
+| TF-IDF | PRF reformulation (`--agent`) | 93% (14/15) | 100% | 82% | 50% (1/2) |
+| Embedding | single-shot | 93% (14/15) | 100% | 82% | 50% (1/2) |
+| Embedding | PRF reformulation | 93% (14/15) | 100% | 82% | 50% (1/2) |
 
-The reformulation loop recovers one of the two paraphrase cases and leaves
-every other category unchanged — including grounding rate, the number that
-actually matters (it did not trade safety for recall). It does **not**
-recover the other paraphrase case, which has zero lexical overlap with its
-answer even after query expansion — that's a real, honest limit, not a
-cherry-picked result. Full write-up, including a real bug this eval run
-caught (a bare stopword counting as "support"), is in
-`../ENGINEERING_JOURNAL.md`.
+Two genuinely different mechanisms (query reformulation vs. real dense
+retrieval) land on the same accuracy number here, for different reasons —
+and combining them adds nothing further on this eval set. Grounding rate
+holds at 100% across all four combinations: more retrieval power, by two
+different routes, without ever trading away the refuse-rather-than-guess
+guarantee. Neither fully solves paraphrase: one case still correctly
+refuses (no lexical overlap even after finding the right document), and
+the other still cites the *wrong* document at the default k despite
+embeddings ranking the right one first — both named honestly, not
+smoothed into a clean "93%" headline. A deliberately-rejected design
+(letting embedding similarity count as grounding, not just retrieval) is
+also documented, with the real numbers that ruled it out. Full write-up,
+including a real bug this eval run caught in Phase 2 (a bare stopword
+counting as "support"), is in `../ENGINEERING_JOURNAL.md`.
 
 ## What this doesn't prove
 

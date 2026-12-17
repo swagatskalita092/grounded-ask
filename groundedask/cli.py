@@ -16,6 +16,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("question", help="The question to ask")
     parser.add_argument("--docs", default="fixtures/docs", help="Folder of .md/.txt documents")
     parser.add_argument("--engine", choices=["safe", "claude"], default="safe")
+    parser.add_argument(
+        "--retrieval",
+        choices=["tfidf", "embedding"],
+        default="tfidf",
+        help=(
+            "tfidf (default): deterministic keyword scoring, no dependency, no "
+            "network. embedding: real dense retrieval (fastembed, downloads a "
+            "small model on first use) -- better recall on paraphrased "
+            "questions; the support/grounding check stays lexical either way. "
+            "See README's 'Semantic retrieval' section for why."
+        ),
+    )
     parser.add_argument("--k", type=int, default=4, help="Top-k chunks to retrieve")
     parser.add_argument(
         "--agent",
@@ -36,7 +48,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"No .md/.txt documents found in {args.docs}", file=sys.stderr)
         return 1
 
-    retriever = Retriever(chunks)
+    if args.retrieval == "embedding":
+        from .embeddings import EmbeddingRetriever
+
+        retriever = EmbeddingRetriever(chunks)
+    else:
+        retriever = Retriever(chunks)
     engine = SafeAnswerEngine() if args.engine == "safe" else ClaudeAnswerEngine()
 
     if args.agent:
