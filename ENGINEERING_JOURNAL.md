@@ -726,3 +726,56 @@ It proves the store cannot return deleted text, updates are all-or-nothing,
 and results match the in-memory backend on this project's documents. It does
 not prove anything about answers on SciFact (only search was measured),
 about corpora much larger than 5,000 documents, or about many users at once.
+
+## Phase 8: checked answers, a web page, and two ideas that did not help (2026-12-22)
+
+### Built
+
+- `answering.py`: a language model answers in claims, and each claim brings a
+  copied quote. Code checks the quotes and numbers and removes what fails. The
+  model also names the part of the question the documents do not cover.
+- `web.py`: a small page and JSON API on top of it.
+- `eval/run_answers.py`: 30 labelled questions, including reworded, half
+  answerable and unanswerable ones, and three aimed at a planted instruction.
+
+### Finding 1: the first version of `sync()` could freeze everyone else
+
+The test suite hung while the benchmark was indexing. Two mistakes met. The
+store ran its `CREATE TABLE IF NOT EXISTS` statements on every connection, and
+they need a lock on the table. And `sync()` embedded inside its transaction, so
+that lock was held for the whole first index, about 11 minutes. Any other
+program that opened the store waited that long.
+
+**Fix:** the table statements run only when the table is missing. Embedding
+happens before the transaction, under a lock that covers one collection only,
+and the write is one short transaction. The regression test opens, writes to
+and searches a second collection while the first one is still embedding.
+
+### Finding 2: hybrid search and reranking made it worse
+
+**Hypothesis:** adding keyword search and a cross-encoder reranker
+(`ms-marco-MiniLM-L-6-v2`) would find more of the relevant documents.
+
+**Result, on 5,183 abstracts and 300 questions:**
+
+| Search | Recall@5 | Recall@10 | MRR@10 | Median search |
+|---|---|---|---|---|
+| **pgvector alone** | **0.769** | **0.842** | **0.684** | **2.2 ms** |
+| PostgreSQL full-text search | 0.454 | 0.520 | 0.332 | 62 ms |
+| Both, merged by rank | 0.697 | 0.797 | 0.585 | 63 ms |
+| pgvector, then reranker | 0.758 | 0.827 | 0.665 | 1,406 ms |
+| Both, then reranker | 0.765 | 0.835 | 0.666 | 1,628 ms |
+
+Keyword search was much weaker on these questions, and merging by rank gives
+it an equal vote. The reranker was trained on web questions, not on scientific
+claims, which may be why it did not help. I did not test that explanation.
+
+**Decision:** the tool uses plain vector search. The code for the comparison
+stays in `eval/hybrid.py`. This is one dataset: documents full of exact codes
+could give the opposite result.
+
+### What is still open
+
+The answers from a live model are not measured yet. Without a model, showing
+passages only, the tool gets 15 of the 30 questions right. That is the
+baseline to beat.

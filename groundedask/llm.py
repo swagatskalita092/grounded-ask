@@ -1,4 +1,4 @@
-"""The generation layer, behind one interface, with two implementations.
+"""The generation layer, behind one interface, with three implementations.
 
 AnswerEngine is the interface every backend implements. SafeAnswerEngine is
 the real design (prompt separation + mandatory citation + refusal shape).
@@ -8,10 +8,11 @@ adversarial test suite can prove it actually discriminates safe from unsafe
 behavior, the same way FlashBuy's fencing-token test was confirmed to fail
 before the fix and pass after it. It is never used by the real CLI.
 
-ClaudeAnswerEngine is a real-Anthropic-API-backed implementation, included
-but not exercised by the test suite (no API key in this build environment —
-see DESIGN.md). Wiring it in is a config change, not a rebuild: set
-GROUNDEDASK_API_KEY and pass --engine claude.
+ClaudeAnswerEngine calls the real Anthropic API. The normal test suite skips
+it because it needs a key; tests/test_claude_live.py ran it against a real
+model (ENGINEERING_JOURNAL.md, Phase 6). To use it, set GROUNDEDASK_API_KEY
+and pass --engine claude. The newer engines, which make every claim bring a
+quote, are in answering.py.
 """
 from __future__ import annotations
 

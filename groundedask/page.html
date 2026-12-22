@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GroundedAsk</title>
+<style>
+  :root { --bg:#f7f8f6; --card:#fff; --ink:#17211d; --soft:#5d6a64; --line:#dfe5e1; --main:#0b6b50; --mark:#c9f0dd; --warn:#8a4b00; --warnbg:#fff3df; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#101513; --card:#18201d; --ink:#e9efec; --soft:#9aaaa3; --line:#2a3531; --main:#58cfa5; --mark:#1d5a45; --warn:#ffcf8a; --warnbg:#33260f; } }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--ink); font:16px/1.55 system-ui, "Segoe UI", sans-serif }
+  main { max-width:760px; margin:0 auto; padding:48px 20px 80px }
+  h1 { margin:0; font-size:1.9rem; letter-spacing:-.02em }
+  .sub { color:var(--soft); margin:6px 0 24px }
+  form { display:flex; gap:10px }
+  input { flex:1; min-width:0; padding:13px 15px; font:inherit; color:inherit; background:var(--card); border:1px solid var(--line); border-radius:10px }
+  button { font:inherit; cursor:pointer }
+  form button { padding:0 22px; font-weight:600; color:#fff; background:#0b6b50; border:0; border-radius:10px }
+  form button:disabled { opacity:.55 }
+  input:focus-visible, button:focus-visible, summary:focus-visible { outline:3px solid var(--main); outline-offset:2px }
+  .tries { display:flex; flex-wrap:wrap; gap:8px; margin:14px 0 30px }
+  .tries button { padding:6px 12px; font-size:.86rem; color:var(--soft); background:none; border:1px solid var(--line); border-radius:99px }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:18px 20px; margin-bottom:12px }
+  .claim { font-size:1.08rem; margin:0 0 10px }
+  blockquote { margin:0; padding-left:14px; border-left:3px solid var(--main); color:var(--soft); white-space:pre-line }
+  .src { font-size:.82rem; color:var(--soft); margin-top:8px }
+  .missing { color:var(--warn); background:var(--warnbg); border-color:transparent }
+  .meta { color:var(--soft); font-size:.84rem; margin:18px 2px }
+  details { margin-top:8px } summary { cursor:pointer; color:var(--soft) }
+  .passage { white-space:pre-wrap; font-size:.92rem } mark { background:var(--mark); color:inherit; border-radius:3px }
+</style>
+</head>
+<body>
+<main>
+  <h1>GroundedAsk</h1>
+  <p class="sub">Answers only from your documents, with the sentence that proves each claim.<br><span id="info"></span></p>
+  <form id="form"><input id="q" aria-label="Question" placeholder="Ask about the documents" maxlength="500" required minlength="3"><button>Ask</button></form>
+  <div class="tries" id="tries"></div>
+  <div id="out" aria-live="polite"></div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+["How many vacation days do I get?", "Can I telecommute full time without anyone's sign-off?", "Do pet insurance and vacation days accrue the same way?", "What is the dress code?", "Where are the staplers?"]
+  .forEach(t => { const b = el("button", "", t); b.type = "button"; b.onclick = () => { $("q").value = t; $("form").requestSubmit(); }; $("tries").append(b); });
+fetch("info").then(r => r.json()).then(i => $("info").textContent = `${i.documents.length} documents · ${i.mode}`);
+
+// Everything from the documents or the model is added as text, never as HTML.
+function passage(id, text, quotes) {
+  const box = el("div", "card passage"); box.append(el("div", "src", id));
+  const spans = quotes.map(q => q.trim().split(/\s+/).map(w => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+")).filter(Boolean);
+  let at = 0;
+  if (spans.length) for (const m of text.matchAll(new RegExp(spans.join("|"), "gi"))) {
+    box.append(text.slice(at, m.index), el("mark", "", m[0])); at = m.index + m[0].length;
+  }
+  box.append(text.slice(at)); return box;
+}
+$("form").onsubmit = async e => {
+  e.preventDefault(); const out = $("out"), button = $("form").querySelector("button");
+  button.disabled = true; out.replaceChildren(el("p", "meta", "Searching the documents…"));
+  try {
+    const r = await fetch("ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ question: $("q").value }) });
+    const a = await r.json(); if (!r.ok) throw new Error(typeof a.detail === "string" ? a.detail : "Please ask a question of 3 to 500 characters.");
+    out.replaceChildren();
+    if (a.refused) out.append(el("div", "card claim", "Not found in the documents."));
+    for (const c of a.claims) {
+      const card = el("div", "card"); if (c.text !== c.quote) card.append(el("p", "claim", c.text));
+      card.append(el("blockquote", "", c.quote), el("div", "src", c.chunk_id)); out.append(card);
+    }
+    if (a.missing) out.append(el("div", "card missing", "Not covered by the documents: " + a.missing));
+    if (a.dropped.length) out.append(el("div", "card missing", `${a.dropped.length} claim(s) removed: ` + [...new Set(a.dropped)].join("; ")));
+    const t = a.timings_ms, tokens = a.input_tokens ? ` · ${a.input_tokens} tokens in, ${a.output_tokens} out` : "";
+    out.append(el("p", "meta", `Search ${t.search} ms · model ${t.model} ms · check ${t.check} ms${tokens}`));
+    const more = el("details"); more.append(el("summary", "", "Passages the search found"));
+    for (const id of a.retrieved) more.append(passage(id, a.passages[id] || "", a.claims.filter(c => c.chunk_id === id && c.text !== c.quote).map(c => c.quote)));
+    out.append(more);
+  } catch (err) { out.replaceChildren(el("div", "card missing", err.message)); }
+  button.disabled = false;
+};
+</script>
+</body>
+</html>

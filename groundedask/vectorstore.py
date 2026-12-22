@@ -84,15 +84,20 @@ class PgVectorStore:
         self.collection = collection
         self._embed = embedder
         self._conn = psycopg.connect(dsn, autocommit=True)
-        with self._conn.transaction():
-            # Two first runs at the same time must not both create the schema.
-            self._conn.execute("SELECT pg_advisory_xact_lock(hashtext('groundedask_schema'))")
-            self._conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
-            self._conn.execute(_SCHEMA)
+        if not self._schema_ready():
+            # Only when needed: these statements lock the table for everyone.
+            with self._conn.transaction():
+                self._conn.execute("SELECT pg_advisory_xact_lock(hashtext('groundedask_schema'))")
+                self._conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+                self._conn.execute(_SCHEMA)
         version = self._conn.execute(
             "SELECT extversion FROM pg_extension WHERE extname = 'vector'").fetchone()[0]
         if tuple(int(p) for p in version.split(".")[:2]) < MIN_PGVECTOR:
             raise RuntimeError(f"pgvector 0.8 or newer is needed, found {version}.")
+
+    def _schema_ready(self) -> bool:
+        return self._conn.execute(
+            "SELECT to_regclass('groundedask_chunks_embedding') IS NOT NULL").fetchone()[0]
 
     def close(self) -> None:
         self._conn.close()
@@ -100,26 +105,28 @@ class PgVectorStore:
     def sync(self, chunks: Sequence[Chunk]) -> SyncReport:
         """Make the stored collection match `chunks` exactly.
 
-        Only new or changed text is embedded. Everything happens in one
-        transaction, so a search running at the same time sees either the
-        old collection or the new one, never a mix.
+        Only new or changed text is embedded. Embedding can take minutes, so it
+        happens first, without a transaction. The writes then happen together
+        in one short transaction: a search running at the same time sees either
+        the old collection or the new one, never a mix. A lock per collection
+        keeps two syncs of the same documents from overlapping.
         """
         wanted = {c.chunk_id: (c, _hash(c.text)) for c in chunks}
         if len(wanted) != len(chunks):
             raise ValueError("chunk ids must be unique within a collection")
-        with self._conn.transaction():
-            self._conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (self.collection,))
+        self._conn.execute("SELECT pg_advisory_lock(hashtext(%s))", (self.collection,))
+        try:
             stored = dict(self._conn.execute(
                 "SELECT chunk_id, content_hash FROM groundedask_chunks WHERE collection = %s",
                 (self.collection,)).fetchall())
             changed = [(c, h) for c, h in wanted.values() if stored.get(c.chunk_id) != h]
             gone = [cid for cid in stored if cid not in wanted]
-            if gone:
-                self._conn.execute(
-                    "DELETE FROM groundedask_chunks WHERE collection = %s AND chunk_id = ANY(%s)",
-                    (self.collection, gone))
-            if changed:
-                vectors = self._embed([c.text for c, _ in changed])
+            vectors = self._embed([c.text for c, _ in changed]) if changed else []
+            with self._conn.transaction():
+                if gone:
+                    self._conn.execute(
+                        "DELETE FROM groundedask_chunks WHERE collection = %s AND chunk_id = ANY(%s)",
+                        (self.collection, gone))
                 with self._conn.cursor() as cur:
                     cur.executemany(
                         """
@@ -132,6 +139,8 @@ class PgVectorStore:
                         """,
                         [(self.collection, c.chunk_id, c.source_path, c.text, h, _literal(v))
                          for (c, h), v in zip(changed, vectors, strict=True)])
+        finally:
+            self._conn.execute("SELECT pg_advisory_unlock(hashtext(%s))", (self.collection,))
         return SyncReport(embedded=len(changed), unchanged=len(wanted) - len(changed), deleted=len(gone))
 
     def top_k(self, query: str, k: int = 4, min_score: float = 0.0) -> list[ScoredChunk]:

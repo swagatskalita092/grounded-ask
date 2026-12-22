@@ -204,3 +204,20 @@ def test_unsupported_questions_are_still_refused(make_store, question):
     retrieved = store.top_k(question)
     assert retrieved  # something is always similar; that must not be enough
     assert SafeAnswerEngine().answer(question, retrieved).refused
+
+
+def test_a_long_sync_does_not_block_other_programs(make_store):
+    """While one collection is being embedded, another store can open, write and search."""
+    embed = FakeEmbedder()
+    slow, seen = make_store(embed), []
+
+    def embed_slowly(texts):
+        other = make_store(FakeEmbedder())
+        other._conn.execute("SET lock_timeout = '2s'")
+        other.sync([chunk("o#0", "other text")])
+        seen.append(len(other.top_k("other text", k=1, min_score=-1)))
+        return embed(texts)
+
+    slow._embed = embed_slowly
+    slow.sync([chunk("s#0", "slow text")])
+    assert seen == [1]

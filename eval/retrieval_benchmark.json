@@ -7,23 +7,47 @@
       "recall@5": 0.557,
       "recall@10": 0.651,
       "mrr@10": 0.443,
-      "median_search_ms": 119.21
+      "median_search_ms": 84.72
     },
     "embedding (exact, in memory)": {
       "recall@5": 0.769,
       "recall@10": 0.845,
       "mrr@10": 0.685,
-      "median_search_ms": 0.38
+      "median_search_ms": 0.39
     },
     "embedding (pgvector, HNSW)": {
       "recall@5": 0.769,
       "recall@10": 0.842,
       "mrr@10": 0.684,
-      "median_search_ms": 1.92
+      "median_search_ms": 2.2
+    },
+    "PostgreSQL full-text search": {
+      "recall@5": 0.454,
+      "recall@10": 0.52,
+      "mrr@10": 0.332,
+      "median_search_ms": 62.25
+    },
+    "hybrid": {
+      "recall@5": 0.697,
+      "recall@10": 0.797,
+      "mrr@10": 0.585,
+      "median_search_ms": 62.71
+    },
+    "vector + reranker": {
+      "recall@5": 0.758,
+      "recall@10": 0.827,
+      "mrr@10": 0.665,
+      "median_search_ms": 1406.43
+    },
+    "hybrid + reranker": {
+      "recall@5": 0.765,
+      "recall@10": 0.835,
+      "mrr@10": 0.666,
+      "median_search_ms": 1627.78
     }
   },
   "index_agreement_with_exact_top10": 0.99,
-  "first_sync_seconds": 691.0,
+  "first_sync_seconds": 637.6,
   "unchanged_sync_seconds": 0.03,
   "uses_vector_index": true,
   "note": "search time excludes embedding the question"

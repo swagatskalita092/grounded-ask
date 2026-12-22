@@ -105,5 +105,15 @@ The original decision table's "Revisit if" condition for the stub-LLM choice ("S
 | PostgreSQL with pgvector | A separate vector database such as Qdrant or Pinecone | Vectors, text and hashes change together in one ordinary transaction, which is what makes invariant 11 easy to keep. One well-known system to run | The corpus reaches many millions of chunks |
 | HNSW index with an iterative scan | IVFFlat; no index | IVFFlat needs data before it is built and rebuilding as data grows. Without an index every search reads every row | Memory for the index becomes a problem |
 | `sync()` replaces the collection's state and hashes each chunk with the model name | An `add()` method | An add-only interface makes stale text the default. A new model changes every hash, so vectors from two models never mix | Documents arrive as a stream instead of a folder |
-| Embedding happens inside the transaction, under a lock per collection | Embed first, then write | Two syncs of the same folder cannot interleave, and readers are not blocked. The cost is one long transaction on the first index | Syncs become frequent and large |
+| Embedding happens before the transaction, under a lock per collection | Embed inside the transaction, as the first version did | The first version held one transaction open for the whole first index (11 minutes in the benchmark), and any program that opened the store meanwhile hung. Two syncs of the same documents still cannot overlap | Documents arrive as a stream |
 | TF-IDF stays the default | Make pgvector the default | The project still has to run with no database and no download | It becomes a hosted service |
+
+## Decisions added later (v1.7: checked answers, and a web page)
+
+| Decision | Alternative rejected | Why | Revisit if |
+|---|---|---|---|
+| The model returns claims, each with one chunk id and a copied quote. Plain code drops a claim whose quote is not in the chunk, or whose numbers are not in the quote | Free text with citation markers | A marker shows where the model says it looked. A copied quote can be checked without another model | A model often changes words when it copies |
+| The model must name the part of the question it cannot answer | Refuse every question that is only partly covered | Half an answer that says which half is missing is more useful than a refusal | The live evaluation shows the missing part is often left out |
+| Plain vector search stays the search for the web page | Hybrid search with a reranker, the usual advice | Measured on 300 questions: both made it worse, and the reranker costs about 1.4 s per question (`eval/README.md`) | Documents are full of product codes or names, where keyword search is stronger. Measure again there |
+| Without an API key the page shows the supporting passages | Require a key | Anyone can try it in one minute | |
+| The page has no login and listens on this machine only | Add accounts | It is a local tool | It is ever hosted |

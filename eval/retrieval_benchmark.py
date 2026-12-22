@@ -29,6 +29,8 @@ from groundedask.embeddings import _normalize
 from groundedask.retriever import Retriever
 from groundedask.vectorstore import PgVectorStore, embed_with_model
 
+from hybrid import CANDIDATES, add_word_index, drop_word_index, fuse, keyword_search, rerank
+
 K = 10
 OUT = Path(__file__).parent / "retrieval_benchmark.json"
 
@@ -106,6 +108,24 @@ def main() -> None:
     approx, times = timed(lambda v: [r.chunk.chunk_id for r in store.search(v, K, min_score=-1)], qvecs)
     results["embedding (pgvector, HNSW)"] = score(approx, relevant, times)
 
+    add_word_index(store)
+    ids = lambda found: [r.chunk.chunk_id for r in found[:K]]  # noqa: E731
+    words, times = timed(lambda q: ids(keyword_search(store, q, K)), queries)
+    results["PostgreSQL full-text search"] = score(words, relevant, times)
+
+    both = {q: (text, qvecs[q]) for q, text in queries.items()}
+
+    def candidates(text, v):
+        return fuse(store.search(v, CANDIDATES, min_score=-1), keyword_search(store, text, CANDIDATES))
+
+    hybrid, times = timed(lambda a: ids(candidates(*a)), both)
+    results["hybrid"] = score(hybrid, relevant, times)
+    rerank("warm up", keyword_search(store, "cells", 1))
+    reranked, times = timed(lambda a: ids(rerank(a[0], store.search(a[1], CANDIDATES, min_score=-1))), both)
+    results["vector + reranker"] = score(reranked, relevant, times)
+    reranked, times = timed(lambda a: ids(rerank(a[0], candidates(*a)[:CANDIDATES])), both)
+    results["hybrid + reranker"] = score(reranked, relevant, times)
+
     plan = "\n".join(r[0][:120] for r in store._conn.execute(
         "EXPLAIN SELECT 1 FROM groundedask_chunks WHERE collection = 'scifact-benchmark' "
         "ORDER BY embedding <=> (SELECT embedding FROM groundedask_chunks LIMIT 1) LIMIT 10").fetchall())
@@ -118,6 +138,7 @@ def main() -> None:
         "note": "search time excludes embedding the question",
     }
     store.sync([])
+    drop_word_index(store)
     OUT.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
 

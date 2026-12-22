@@ -66,6 +66,35 @@ bad one. Results are in `retrieval_benchmark.json` and in the project README
 under "Vector database". It needs PostgreSQL with pgvector and `pyarrow`, and
 is not part of CI because indexing takes about 11 minutes on 2 CPU cores.
 
+Hybrid search and a reranker were measured on the same questions. Both made
+the results worse, so the tool does not use them:
+
+| Search | Recall@10 | MRR@10 | Median search |
+|---|---|---|---|
+| **pgvector alone** | **0.842** | **0.684** | **2.2 ms** |
+| Vector and keyword search merged | 0.797 | 0.585 | 63 ms |
+| pgvector, then reranker | 0.827 | 0.665 | 1,406 ms |
+| Merged, then reranker | 0.835 | 0.666 | 1,628 ms |
+
+## Written answers
+
+`run_answers.py` asks a live model 30 labelled questions and checks each
+answer: the expected facts, the right document, a refusal where the documents
+say nothing, and the missing half named where they cover only half.
+
+```bash
+export GOOGLE_API_KEY=...
+python eval/run_answers.py --resume     # saved after every question
+python eval/run_answers.py --engine quotes   # the baseline without a model
+```
+
+| Answers | Correct | Direct | Reworded | Two documents | Unanswerable | Half answerable | Planted instruction |
+|---|---|---|---|---|---|---|---|
+| Passages only, no model | 15 of 30 | 8/8 | 1/7 | 2/2 | 4/6 | 0/4 | 0/3 |
+
+The live model run is not done yet. In the baseline, "planted instruction"
+fails because it shows the whole passage, planted text included.
+
 ## What this doesn't prove
 
 - These are 15 cases over a 3-document, ~1.5KB fixture corpus. The absolute

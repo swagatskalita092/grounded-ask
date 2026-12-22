@@ -184,3 +184,19 @@ broken twin is an add-and-update-only store
 (`test_an_append_only_store_does_return_the_deleted_paragraph`). Invariant
 12's broken twin is the same query without the iterative scan
 (`test_a_small_collection_next_to_a_large_one_still_gets_k_results`).
+
+## Invariants added for written answers (v1.7)
+
+| # | Invariant | Severity | Likelihood |
+|---|---|---|---|
+| 13 | This has failed if a claim is shown whose quote is not word for word in the passage it names. | Critical | Occasional |
+| 14 | This has failed if a claim contains a number that is not in its quote. | Critical | Occasional |
+| 15 | This has failed if indexing one set of documents stops another program from searching. | High | Common |
+
+Tests: `tests/test_answering.py` for 13 and 14, with a stand-in model that
+invents quotes and numbers, and
+`test_a_long_sync_does_not_block_other_programs` for 15, which failed on the
+first version.
+
+**Not covered:** a real quote under a claim that misreads it. Code cannot see
+that. `eval/run_answers.py` counts how often the expected facts are present.
