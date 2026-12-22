@@ -1,0 +1,30 @@
+{
+  "dataset": "BeIR/scifact test",
+  "documents": 5183,
+  "questions": 300,
+  "results": {
+    "tfidf": {
+      "recall@5": 0.557,
+      "recall@10": 0.651,
+      "mrr@10": 0.443,
+      "median_search_ms": 119.21
+    },
+    "embedding (exact, in memory)": {
+      "recall@5": 0.769,
+      "recall@10": 0.845,
+      "mrr@10": 0.685,
+      "median_search_ms": 0.38
+    },
+    "embedding (pgvector, HNSW)": {
+      "recall@5": 0.769,
+      "recall@10": 0.842,
+      "mrr@10": 0.684,
+      "median_search_ms": 1.92
+    }
+  },
+  "index_agreement_with_exact_top10": 0.99,
+  "first_sync_seconds": 691.0,
+  "unchanged_sync_seconds": 0.03,
+  "uses_vector_index": true,
+  "note": "search time excludes embedding the question"
+}

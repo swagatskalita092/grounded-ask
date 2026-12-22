@@ -104,6 +104,11 @@ def run(engine_name: str, use_agent: bool, retrieval: str = "tfidf") -> list[Cas
         from groundedask.embeddings import EmbeddingRetriever
 
         retriever = EmbeddingRetriever(chunks)
+    elif retrieval == "pgvector":
+        from groundedask.vectorstore import PgVectorStore
+
+        retriever = PgVectorStore(collection="eval-fixtures")
+        retriever.sync(chunks)
     else:
         retriever = Retriever(chunks)
     engine = SafeAnswerEngine() if engine_name == "safe" else ClaudeAnswerEngine()
@@ -171,7 +176,7 @@ def summarize(results: list[CaseResult]) -> dict:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--engine", choices=["safe", "claude"], default="safe")
-    parser.add_argument("--retrieval", choices=["tfidf", "embedding"], default="tfidf", help="tfidf (default) or embedding (real dense retrieval, see groundedask/embeddings.py)")
+    parser.add_argument("--retrieval", choices=["tfidf", "embedding", "pgvector"], default="tfidf", help="tfidf (default), embedding (real dense retrieval, see groundedask/embeddings.py) or pgvector (the same embeddings in PostgreSQL, see groundedask/vectorstore.py)")
     parser.add_argument("--agent", action="store_true", help="Use the RetrievalAgent reformulation loop instead of the single-shot pipeline")
     parser.add_argument("--fail-under", type=float, default=None, help="Exit 1 if accuracy is below this (for CI)")
     parser.add_argument("--save", action="store_true", help="Write a timestamped JSON results file to eval/results/")

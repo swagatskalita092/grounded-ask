@@ -170,3 +170,17 @@ accepting that an occasional "flagged as ungrounded, had to re-ask" is the
 correct, safe behavior for an uncited claim either way. Not decided here —
 revisit if real usage shows this firing often enough to be a UX problem
 rather than a rare, safely-caught edge case.
+
+## Invariants added for the vector database (v1.6)
+
+| # | Invariant | Severity | Likelihood |
+|---|---|---|---|
+| 11 | This has failed if a search can return text that is no longer in the documents. | Critical | Common |
+| 12 | This has failed if a collection that has enough chunks returns fewer than k results because of other data in the same database. | High | Occasional |
+
+Invariant 11 is critical because grounding cannot catch it: a citation to a
+deleted rule is a real stored chunk that really supports the answer. Its
+broken twin is an add-and-update-only store
+(`test_an_append_only_store_does_return_the_deleted_paragraph`). Invariant
+12's broken twin is the same query without the iterative scan
+(`test_a_small_collection_next_to_a_large_one_still_gets_k_results`).

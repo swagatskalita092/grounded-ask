@@ -1,6 +1,6 @@
 pytest>=8.0
-# anthropic is optional, only needed for --engine claude (not exercised
-# in this build; see DESIGN.md and ENGINEERING_JOURNAL.md)
+# anthropic is optional, only needed for --engine claude (tested live with
+# 4 opt-in tests; see ENGINEERING_JOURNAL.md, Phase 6)
 anthropic>=0.40.0; extra == "claude"
 # fastembed + numpy are only needed for --retrieval embedding
 # (groundedask/embeddings.py). The default --retrieval tfidf has no
@@ -8,5 +8,7 @@ anthropic>=0.40.0; extra == "claude"
 # small (~130MB) ONNX model from Hugging Face Hub on first use -- the one
 # place in this project that needs network access, unlike the rest of the
 # pipeline (see DESIGN.md).
+# psycopg is only needed for --retrieval pgvector (groundedask/vectorstore.py).
+psycopg[binary]>=3.2
 fastembed>=0.3.0
 numpy>=1.24

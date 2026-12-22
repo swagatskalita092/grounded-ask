@@ -23,6 +23,7 @@ python eval/run_eval.py                              # TF-IDF, single-shot, safe
 python eval/run_eval.py --agent                       # TF-IDF + the PRF reformulation loop (agent.py)
 python eval/run_eval.py --retrieval embedding          # real embeddings (fastembed), single-shot
 python eval/run_eval.py --retrieval embedding --agent  # embeddings + the reformulation loop
+python eval/run_eval.py --retrieval pgvector           # the same embeddings in PostgreSQL
 python eval/run_eval.py --engine claude                # real model, needs GROUNDEDASK_API_KEY
 python eval/run_eval.py --fail-under 0.85              # exit 1 if accuracy drops below this (used in CI)
 python eval/run_eval.py --save                         # write a timestamped JSON result to results/
@@ -56,6 +57,14 @@ embedding similarity count as grounding, not just retrieval) is also
 documented, with the real numbers that ruled it out. Full write-up,
 including a real bug this eval run caught in Phase 2 (a bare stopword
 counting as "support"), is in `../ENGINEERING_JOURNAL.md`.
+
+## Search quality on a larger corpus
+
+`retrieval_benchmark.py` measures search only, on SciFact (5,183 abstracts,
+300 labelled claims), because 3 small files cannot tell a good search from a
+bad one. Results are in `retrieval_benchmark.json` and in the project README
+under "Vector database". It needs PostgreSQL with pgvector and `pyarrow`, and
+is not part of CI because indexing takes about 11 minutes on 2 CPU cores.
 
 ## What this doesn't prove
 

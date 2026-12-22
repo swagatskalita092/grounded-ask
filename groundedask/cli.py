@@ -18,13 +18,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--engine", choices=["safe", "claude"], default="safe")
     parser.add_argument(
         "--retrieval",
-        choices=["tfidf", "embedding"],
+        choices=["tfidf", "embedding", "pgvector"],
         default="tfidf",
         help=(
             "tfidf (default): deterministic keyword scoring, no dependency, no "
             "network. embedding: real dense retrieval (fastembed, downloads a "
             "small model on first use) -- better recall on paraphrased "
             "questions; the support/grounding check stays lexical either way. "
+            "pgvector: the same embeddings, stored and indexed in PostgreSQL "
+            "(needs GROUNDEDASK_DATABASE_URL), so only changed text is embedded again. "
             "See README's 'Semantic retrieval' section for why."
         ),
     )
@@ -52,6 +54,12 @@ def main(argv: list[str] | None = None) -> int:
         from .embeddings import EmbeddingRetriever
 
         retriever = EmbeddingRetriever(chunks)
+    elif args.retrieval == "pgvector":
+        from .vectorstore import PgVectorStore
+
+        retriever = PgVectorStore(collection=str(Path(args.docs).resolve()))
+        s = retriever.sync(chunks)
+        print(f"[index: {s.embedded} embedded, {s.unchanged} unchanged, {s.deleted} deleted]", file=sys.stderr)
     else:
         retriever = Retriever(chunks)
     engine = SafeAnswerEngine() if args.engine == "safe" else ClaudeAnswerEngine()

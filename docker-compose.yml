@@ -1,0 +1,14 @@
+# Local PostgreSQL with pgvector for --retrieval pgvector. Demo credentials,
+# reachable from this machine only.
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg16
+    environment:
+      POSTGRES_USER: groundedask
+      POSTGRES_PASSWORD: groundedask
+      POSTGRES_DB: groundedask
+    ports: ["127.0.0.1:5434:5432"]
+    volumes: [groundedask-data:/var/lib/postgresql/data]
+
+volumes:
+  groundedask-data:

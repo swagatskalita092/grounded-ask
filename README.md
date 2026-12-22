@@ -27,7 +27,7 @@ assertion - that a deliberately-designed system resists both.
 
 1. **Chunking** (`chunker.py`) splits `.md`/`.txt` files into paragraph-sized
    chunks, each with a stable id (`filename.md#0`, `#1`, ...).
-2. **Retrieval** - pluggable (`--retrieval`), two real backends:
+2. **Retrieval** - pluggable (`--retrieval`), three real backends:
    - `retriever.py` (default): deterministic keyword/TF-IDF math, no
      dependency, no network call. See `DESIGN.md` for why this stayed the
      default.
@@ -35,6 +35,9 @@ assertion - that a deliberately-designed system resists both.
      `fastembed` + `BAAI/bge-small-en-v1.5`, cosine similarity. Closes a
      real recall gap TF-IDF cannot (see "Semantic retrieval" below). Needs
      network on first use to download the model (~130MB, cached after).
+   - `vectorstore.py` (`--retrieval pgvector`): the same embeddings, stored
+     and indexed in PostgreSQL with pgvector, so only new or changed text is
+     embedded again (see "Vector database" below).
 3. **Generation** (`llm.py`) answers using only the retrieved chunks, behind
    one `AnswerEngine` interface with three implementations:
    - `SafeAnswerEngine` - the real design: requires genuine lexical support
@@ -73,6 +76,9 @@ pip install -r requirements.txt
 python -m groundedask.cli "How many vacation days do full-time employees get?" --docs fixtures/docs
 python -m groundedask.cli "your question" --docs fixtures/docs --agent               # multi-step loop
 python -m groundedask.cli "your question" --docs fixtures/docs --retrieval embedding  # real embeddings
+docker compose up -d                                                                  # PostgreSQL + pgvector
+export GROUNDEDASK_DATABASE_URL=postgresql://groundedask:groundedask@localhost:5434/groundedask
+python -m groundedask.cli "your question" --docs fixtures/docs --retrieval pgvector   # stored embeddings
 python -m pytest tests/ -v
 python eval/run_eval.py                           # labeled eval, TF-IDF, single-shot
 python eval/run_eval.py --agent                    # + the reformulation loop
@@ -149,7 +155,7 @@ embedding retrieval correctly ranks the right document first
 oversight:** the grounding check (`support.py`) stays strictly lexical.
 The obvious next step - let embedding similarity count as evidence of
 support, not just a retrieval signal - was tried and measured before
-being rejected: a question this project has always correctly refused
+being rejected: a question no document here can answer
 ("Does pet insurance accrue the same way as vacation days?") scores a
 *higher* cosine similarity against its nearest real document (0.73) than
 a genuine paraphrase scores against its correct one (0.65). No single
@@ -159,6 +165,43 @@ Shipping that would have traded "refuses what it can't verify" for
 project's purpose. Full numbers and the test that proves it:
 `tests/test_embeddings.py::test_why_semantic_similarity_was_not_wired_into_the_grounding_check`,
 `DESIGN.md`'s "Decision NOT made" entry, `ENGINEERING_JOURNAL.md` Phase 3.
+
+## Vector database
+
+Without a database, every run embeds all documents again. With
+`--retrieval pgvector`, `PgVectorStore.sync()` compares a hash of each chunk
+with what is stored, embeds only new or changed text, deletes what is gone,
+and does all of it in one transaction. Search uses an HNSW index with cosine
+distance.
+
+**Measured on a corpus big enough to matter:** SciFact (BEIR version), 5,183
+research abstracts and 300 test claims with human relevance labels
+(`eval/retrieval_benchmark.py`, results in `eval/retrieval_benchmark.json`).
+
+| Search | Recall@5 | Recall@10 | MRR@10 | Median search time |
+|---|---|---|---|---|
+| TF-IDF (this repo's, pure Python) | 0.557 | 0.651 | 0.443 | 119 ms |
+| Embeddings, exact, in memory | 0.769 | 0.845 | 0.685 | 0.4 ms |
+| Embeddings, pgvector with HNSW | 0.769 | 0.842 | 0.684 | 1.9 ms |
+
+- The approximate index agrees with exact search on 99% of the top 10.
+- Indexing all 5,183 documents took 691 s on 2 CPU cores. Running it again
+  with nothing changed took 0.03 s.
+- **At this size pgvector is not faster than a NumPy array in memory.** What
+  it buys here is not embedding everything again on each run, data that
+  survives a restart, and safe updates.
+- Search time leaves out embedding the question.
+
+**Two silent failures it is tested against**, each next to a version that
+really fails (`tests/test_vectorstore.py`):
+
+- *Deleted text that can still be found.* An add-and-update-only index keeps
+  returning a paragraph that was removed from the documents, so the tool would
+  cite a rule that no longer exists.
+- *A small collection that loses its results.* The index is searched first and
+  filtered by collection after. Next to a collection of 2,000 closer chunks, a
+  small one returned **0 of 4** results, with no error. pgvector's iterative
+  scan fixes it, so version 0.8 or newer is required and checked at startup.
 
 The k-vs-citation-rank interaction named above (Phase 3) is now fixed for
 the single-shot pipeline - see "A rank-aware fix, and its honest limit"
@@ -239,8 +282,9 @@ for how to run it and the real results.
 ## Adversarial test results
 
 `pytest tests/ -v` - 24 deterministic tests, all passing on the current
-code with no API key needed (plus 4 opt-in live-model tests, see "Live
-validation against a real model" below):
+code with no API key needed, plus 11 that need PostgreSQL with pgvector
+(run in CI, skipped locally without `GROUNDEDASK_DATABASE_URL`) and 4 opt-in
+live-model tests (see "Live validation against a real model" below):
 
 | Test | Invariant | What it proves |
 |---|---|---|
@@ -254,6 +298,7 @@ validation against a real model" below):
 | `test_scenario6_bare_stopword_is_not_mistaken_for_support` | 3 | A real bug's regression guard (see Bug 3, `ENGINEERING_JOURNAL.md`) |
 | `test_agent_loop.py` (6 tests) | 1, 3, 7, 9 | The reformulation loop recovers a buried answer, never fabricates support, picks rare over common expansion terms, provably terminates, and (through the real corpus + TF-IDF) no longer cites a document on the strength of one coincidental shared word |
 | `test_embeddings.py` (10 tests) | 1, 3, 8, 9 | Embeddings close a true TF-IDF zero-recall gap, the lexical safety gate holds even though embedding similarity is never exactly zero, the quantified reason semantic similarity was never wired into grounding itself, the rank-aware fix fires where it should, the independent grounding check catches a deliberately rank-blind engine on its own, and the full agent loop (not just a bare engine call) no longer reaches the same wrong citation via reformulation |
+| `test_vectorstore.py` (11 tests) | 3, 11, 12 | Deleted and changed text can never be found again (and an append-only store does return it), only changed text is embedded, a failed sync changes nothing, collections stay separate, a small collection next to a large one still gets its results, the ranking matches the in-memory retriever, and unsupported questions are still refused |
 
 Full detail on the real bugs these tests caught while building this (found
 by actually running the suite, not by reading the code) is in
@@ -344,6 +389,16 @@ Phase 6 and `RISKS.md` invariant 10.
   a false refusal, not a false answer, which is the safer failure mode for
   this project's purpose but still a real precision/recall tradeoff worth
   naming.
+- **A half-supported question is not refused.** "Does pet insurance accrue
+  the same way as vacation days?" gets the vacation policy quoted back,
+  because the word "vacation" counts as support. Nothing is claimed about pet
+  insurance, but nothing says that part is missing either. Earlier versions
+  of these docs wrongly said this question was always refused; a test written
+  for the pgvector backend showed that it never was, with any backend.
+- **Very large shared databases.** The iterative scan stops after 20,000
+  rows by default (`hnsw.max_scan_tuples`), so a tiny collection next to a
+  very large one could still come back short if PostgreSQL chooses the vector
+  index for it. Not tested at that size.
 - **No multi-turn memory, no PDF/DOCX ingestion.** Explicit non-goals for
   v1, not gaps - see `DESIGN.md`.
 

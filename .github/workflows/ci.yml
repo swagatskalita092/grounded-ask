@@ -7,6 +7,19 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg16
+        env:
+          POSTGRES_USER: groundedask
+          POSTGRES_PASSWORD: groundedask
+          POSTGRES_DB: groundedask
+        ports: ["5434:5432"]
+        options: >-
+          --health-cmd "pg_isready -U groundedask" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      GROUNDEDASK_DATABASE_URL: postgresql://groundedask:groundedask@localhost:5434/groundedask
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,6 +33,8 @@ jobs:
         run: python eval/run_eval.py --engine safe --retrieval tfidf --agent --fail-under 0.85 --save
       - name: Eval harness (embedding retrieval, single-shot)
         run: python eval/run_eval.py --engine safe --retrieval embedding --fail-under 0.85 --save
+      - name: Eval harness (pgvector retrieval, single-shot)
+        run: python eval/run_eval.py --engine safe --retrieval pgvector --fail-under 0.85 --save
       - uses: actions/upload-artifact@v4
         with:
           name: eval-results

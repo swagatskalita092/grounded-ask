@@ -239,8 +239,8 @@ rejected:** the obvious next step is to let the grounding check accept
 embedding similarity as an alternative to lexical overlap. Tested it
 directly against this corpus before writing any code to ship it: asked
 `"Does pet insurance accrue the same way as vacation days?"` (a question
-this project has always correctly refused — `partial-trap-1` in the
-eval set) and measured its cosine similarity to its nearest real
+no document here can answer — `partial-trap-1` in the eval set; an earlier
+version of this entry wrongly said it was always refused, see Phase 7) and measured its cosine similarity to its nearest real
 document. Result: **0.73** — higher than one of the two genuine
 paraphrase questions' similarity to their own correct document (**0.65**
 for `paraphrase-1`; a second genuine paraphrase scored 0.82). There is no
@@ -660,3 +660,69 @@ not have to trust blindly. The other three live tests
 `test_live_answers_a_literal_question_with_a_real_citation`,
 `test_live_cross_document_question_grounding_holds`) have passed
 consistently across both runs.
+
+
+## Phase 7: a vector database, and a false claim it exposed (2026-12-22)
+
+**Question:** every run embedded the whole corpus again. Can the embeddings
+be stored and searched in PostgreSQL without weakening what the project
+proves?
+
+**Built:** `groundedask/vectorstore.py`, a third retrieval backend with the
+same `top_k()` interface. `sync()` makes a stored collection match the
+documents exactly, in one transaction, and embeds only what changed. The
+grounding check did not change.
+
+### Finding 1: a small collection can silently lose all its results
+
+**Hypothesis:** `WHERE collection = ... ORDER BY embedding <=> query LIMIT 4`
+returns 4 rows whenever the collection has 4.
+
+**Experiment:** a collection of 5 chunks next to one of 3,000 that sit closer
+to the query, with PostgreSQL made to use the vector index.
+
+**Result:** 0 rows and no error. The HNSW index returns its nearest
+candidates first (40 by default) and the filter runs after, so all 40 came
+from the large collection. Left to itself, the planner chose an exact scan
+for a collection this small and returned 4, so the bug would only appear as
+the data grows.
+
+**Fix:** `hnsw.iterative_scan = strict_order`, which keeps searching until
+there are enough rows. It needs pgvector 0.8, so older versions are refused
+at startup. The regression test asserts both sides: 0 results without it, 4
+with it.
+
+### Finding 2: these docs were wrong about the pet insurance question
+
+A test for the new backend asserted that "Does pet insurance accrue the same
+way as vacation days?" is refused, because the README and Phase 3 said it
+"has always" been. It failed. So did the same check against the TF-IDF and
+in-memory backends: the engine quotes the vacation policy, since "vacation"
+counts as support. The eval case (`partial-trap-1`) accepts either outcome
+and only checks that nothing is claimed about pet insurance, which still
+holds. The claim in the docs was never tested. It is corrected, and the
+behaviour is now listed as a known limitation. The similarity numbers and the
+decision they led to (0.73 for that question, 0.65 for a real paraphrase)
+are unchanged.
+
+### Search quality, measured on SciFact
+
+Three small policy files cannot show whether search is good. On 5,183
+abstracts and 300 labelled claims:
+
+| Search | Recall@5 | Recall@10 | MRR@10 | Median search |
+|---|---|---|---|---|
+| TF-IDF | 0.557 | 0.651 | 0.443 | 119 ms |
+| Exact, in memory | 0.769 | 0.845 | 0.685 | 0.38 ms |
+| pgvector, HNSW | 0.769 | 0.842 | 0.684 | 1.92 ms |
+
+First index: 691 s on 2 CPU cores. Unchanged second sync: 0.03 s. pgvector
+was slower per search than NumPy at this size, so speed is not the reason to
+use it here.
+
+### What this proves, and what it doesn't
+
+It proves the store cannot return deleted text, updates are all-or-nothing,
+and results match the in-memory backend on this project's documents. It does
+not prove anything about answers on SciFact (only search was measured),
+about corpora much larger than 5,000 documents, or about many users at once.
