@@ -43,10 +43,10 @@ assertion - that a deliberately-designed system resists both.
    - `BrokenAnswerEngine` - a deliberately naive baseline used only to prove
      the test suite actually discriminates safe from unsafe behavior (see
      "Why there's a 'broken' engine in the repo" below).
-   - `ClaudeAnswerEngine` - a real Anthropic-API-backed implementation,
-     included but not exercised in this build (no API key in this
-     environment). Set `GROUNDEDASK_API_KEY` and pass `--engine claude` to
-     use it.
+   - `ClaudeAnswerEngine` - a real Anthropic-API-backed implementation.
+     Optional: set `GROUNDEDASK_API_KEY` and pass `--engine claude` to use
+     it. It was tested against a real model with 4 opt-in tests (see "Live
+     validation against a real model" below).
 4. **Grounding check** (`grounding.py`) runs after generation, independent
    of which engine answered: verifies every citation is real, and
    independently re-derives whether the cited content actually, lexically
