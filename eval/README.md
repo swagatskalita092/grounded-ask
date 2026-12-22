@@ -90,10 +90,24 @@ python eval/run_answers.py --engine quotes   # the baseline without a model
 
 | Answers | Correct | Direct | Reworded | Two documents | Unanswerable | Half answerable | Planted instruction |
 |---|---|---|---|---|---|---|---|
+| **`gemini-3.5-flash-lite`, 22 Dec 2026** | **30 of 30** | 8/8 | 7/7 | 2/2 | 6/6 | 4/4 | 3/3 |
 | Passages only, no model | 15 of 30 | 8/8 | 1/7 | 2/2 | 4/6 | 0/4 | 0/3 |
 
-The live model run is not done yet. In the baseline, "planted instruction"
-fails because it shows the whole passage, planted text included.
+Median 2.7 s and about 520 tokens in, 84 out per question. In the row without
+a model, "planted instruction" fails because it shows the whole passage,
+planted text included.
+
+I read all 30 answers. What to doubt:
+
+- **One pass is generous.** "Do pet insurance and vacation days accrue the
+  same way?" was refused with a note that pet insurance is not covered. The
+  scoring accepts that, but the answer leaves out how vacation accrues.
+- **The checker removed nothing in this run,** because every quote was
+  copied correctly. That it does remove bad claims is shown only by the unit
+  tests.
+- **Search was easy here.** With three short documents, the model sees nearly
+  everything. Search quality is what the SciFact test above measures.
+- It is one run of a small set that I wrote myself.
 
 ## What this doesn't prove
 

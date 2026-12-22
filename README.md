@@ -4,9 +4,9 @@
 
 Ask a question about your own documents. Every claim in the answer brings the sentence that proves it. If the documents don't cover something, it says so.
 
-![The web page answering a question from a company policy](docs/images/page.png)
+![The web page answering half a question and saying which half is missing](docs/images/page.png)
 
-*Running without an API key, so it shows the matching passage. With a Gemini key it writes the answer and quotes the proof.*
+*The documents mention vacation days but not sick days. This is a saved Gemini answer from the test below, shown again in the page.*
 
 ## How it works
 
@@ -29,6 +29,15 @@ Search quality on 5,183 research abstracts and 300 labelled questions ([SciFact]
 | Keyword search (TF-IDF) | 65% | 85 ms |
 
 I expected the reranker to win. It didn't, so I left it out.
+
+Written answers, on 30 questions about three short company documents (`gemini-3.5-flash-lite`, one run):
+
+| | Correct |
+|---|---|
+| **Gemini with checked quotes** | **30 of 30** |
+| Matching passages only, no model | 15 of 30 |
+
+The set covers reworded questions, questions with no answer, half-answerable ones and a planted instruction. It is small and I wrote it, so it shows that the rules work, not how well it does on your files. [Every answer and what to doubt](eval/README.md#written-answers).
 
 ## What broke
 
@@ -58,7 +67,7 @@ Use your own `.md` or `.txt` files with `--docs path/to/folder`.
 ## Limits
 
 - A real quote can still sit under a claim that misreads it. Code can't see that.
-- The written answers haven't been scored with a live model yet. [30 questions are ready](eval/README.md#written-answers).
+- The answers were tested on three short documents only.
 - No PDF or Word files, no login. It's a local tool.
 
 More: [design decisions](DESIGN.md) · [risks](RISKS.md) · [engineering journal](ENGINEERING_JOURNAL.md) · [the long version](docs/DETAILS.md)

@@ -776,6 +776,10 @@ could give the opposite result.
 
 ### What is still open
 
-The answers from a live model are not measured yet. Without a model, showing
-passages only, the tool gets 15 of the 30 questions right. That is the
-baseline to beat.
+Without a model, showing passages only, the tool gets 15 of the 30 questions
+right.
+
+**Update, same evening:** the live run with `gemini-3.5-flash-lite` got 30 of
+30. One of those passes is generous, and the claim checker had nothing to
+remove (`eval/README.md`). The set is now too easy to compare models with. The
+next step is longer documents and questions written by someone else.
