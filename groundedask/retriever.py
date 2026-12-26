@@ -28,8 +28,12 @@ class ScoredChunk:
 
 
 class Retriever:
-    def __init__(self, chunks: list[Chunk]):
+    def __init__(self, chunks: list[Chunk], min_score: float = 0.05):
+        """`min_score` guards the engine without a model, where one shared word can
+        already look like support. The score falls with the length of a passage, so
+        the limit also hides good matches. Use 0 when every claim is checked later."""
         self.chunks = chunks
+        self.min_score = min_score
         self._doc_tokens = [_tokenize(c.text) for c in chunks]
         self._df = Counter()
         for tokens in self._doc_tokens:
@@ -44,7 +48,8 @@ class Retriever:
         # match everything equally (helps invariant 3's "not found" case).
         return math.log((self._n_docs + 1) / (df + 1)) + 1.0
 
-    def top_k(self, query: str, k: int = 4, min_score: float = 0.05) -> list[ScoredChunk]:
+    def top_k(self, query: str, k: int = 4, min_score: float | None = None) -> list[ScoredChunk]:
+        min_score = self.min_score if min_score is None else min_score
         q_terms = _tokenize(query)
         if not q_terms:
             return []

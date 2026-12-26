@@ -200,3 +200,17 @@ first version.
 
 **Not covered:** a real quote under a claim that misreads it. Code cannot see
 that. `eval/run_answers.py` counts how often the expected facts are present.
+
+## Invariants added after the attack on 26 December (v1.8)
+
+| # | Invariant | Severity | Likelihood |
+|---|---|---|---|
+| 16 | This has failed if a quote hides a "not" that stands before it in its sentence. | Critical | Occasional |
+| 17 | This has failed if text in the folder cannot be found and the user is not told. | High | Common |
+| 18 | This has failed if one slow answer makes other people wait. | High | Common |
+| 19 | This has failed if a website in the same browser can read the documents. | High | Rare |
+
+**Not covered:** a condition before or after the quote that is not a "not", such
+as "only" or "unless". The reader sees it in the full sentence, but the claim is
+not removed. A number in a quote can also belong to something else: "20 days
+after 5 years" lets "5 days" through.

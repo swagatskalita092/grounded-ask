@@ -5,7 +5,7 @@ import sys
 from pathlib import Path
 
 from .agent import RetrievalAgent
-from .chunker import load_corpus
+from .chunker import load_corpus, skipped_files
 from .grounding import check_grounding
 from .llm import ClaudeAnswerEngine, SafeAnswerEngine
 from .retriever import Retriever
@@ -49,6 +49,9 @@ def main(argv: list[str] | None = None) -> int:
     if not chunks:
         print(f"No .md/.txt documents found in {args.docs}", file=sys.stderr)
         return 1
+
+    if skipped := skipped_files(Path(args.docs)):
+        print(f"[not searchable, only .md and .txt are read: {', '.join(skipped)}]", file=sys.stderr)
 
     if args.retrieval == "embedding":
         from .embeddings import EmbeddingRetriever

@@ -43,7 +43,7 @@ const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
 ["How many vacation days do I get?", "Can I telecommute full time without anyone's sign-off?", "Do pet insurance and vacation days accrue the same way?", "What is the dress code?", "Where are the staplers?"]
   .forEach(t => { const b = el("button", "", t); b.type = "button"; b.onclick = () => { $("q").value = t; $("form").requestSubmit(); }; $("tries").append(b); });
-fetch("info").then(r => r.json()).then(i => $("info").textContent = `${i.documents.length} documents · ${i.mode}`);
+fetch("info").then(r => r.json()).then(i => $("info").textContent = `${i.documents.length} documents · ${i.mode}` + (i.skipped.length ? ` · not readable: ${i.skipped.join(", ")}` : ""));
 
 // Everything from the documents or the model is added as text, never as HTML.
 function passage(id, text, quotes) {
@@ -67,7 +67,7 @@ $("form").onsubmit = async e => {
       const card = el("div", "card"); if (c.text !== c.quote) card.append(el("p", "claim", c.text));
       card.append(el("blockquote", "", c.quote), el("div", "src", c.chunk_id)); out.append(card);
     }
-    if (a.missing) out.append(el("div", "card missing", "Not covered by the documents: " + a.missing));
+    if (a.missing) out.append(el("div", "card missing", "The model says this is not covered by the documents: " + a.missing));
     if (a.dropped.length) out.append(el("div", "card missing", `${a.dropped.length} claim(s) removed: ` + [...new Set(a.dropped)].join("; ")));
     const t = a.timings_ms, tokens = a.input_tokens ? ` · ${a.input_tokens} tokens in, ${a.output_tokens} out` : "";
     out.append(el("p", "meta", `Search ${t.search} ms · model ${t.model} ms · check ${t.check} ms${tokens}`));

@@ -783,3 +783,37 @@ right.
 30. One of those passes is generous, and the claim checker had nothing to
 remove (`eval/README.md`). The set is now too easy to compare models with. The
 next step is longer documents and questions written by someone else.
+
+## Phase 9: attacking the finished project (2026-12-26)
+
+Before putting it online, I attacked the running program with AI help. All 63
+tests passed at the start. Each problem below was shown with a real call first,
+then fixed, and has a test that fails on the old code.
+
+| # | What went wrong | Now |
+|---|---|---|
+| 1 | A quote could leave out the "not" of its sentence: "work remotely from another country" from "may not work remotely from another country" | The claim is removed, and the reader always sees the whole sentence |
+| 2 | "You get twenty-five days" passed with a quote that says 20, because only digits were compared | Numbers in words are compared too |
+| 3 | The note about the missing part was shown unchecked. A model could write "the CEO earns 400,000 euros" there | Notes with new numbers, links or addresses are replaced |
+| 4 | A document could close its own `</source>` tag and pretend to be another source in the prompt | The tag is taken apart |
+| 5 | A document without empty lines became one passage. The embedding model reads only the first 512 tokens, so the end was never found | Long paragraphs are cut between sentences |
+| 6 | Subfolders, `.MD` files, PDFs and files from Windows editors were skipped or garbled without a word, and the answer was "not found" | They are read, or named on the page and in the terminal |
+| 7 | One slow model call blocked everyone: 5 people with a 1 s model waited 5 s. There was no time limit either | 1 s, and a limit of 30 s |
+| 8 | After a database restart every question failed until the page was restarted | It connects again |
+| 9 | If another program indexed new text, the page showed the old passage next to the new quote | It shows the text that was checked |
+| 10 | Another website could reach the page through its own host name and read the documents (DNS rebinding) | Only local names are answered |
+
+Also added: a daily limit for a public demo, and the reason of a failed question
+in the local log.
+
+**One fix was wrong at first.** Keyword search found nothing in an 80-word
+passage, because its score falls with the length and the limit was fixed. I set
+the limit to 0. Two old tests then failed: without a model, one shared word was
+again enough for a wrong answer. The limit stays there and is 0 only when a
+model answers, because then every claim is checked. So without a model, keyword
+search still misses some matches in longer passages.
+
+**A number was wrong too.** 30 of 30 is now 29 of 30 (`eval/README.md`).
+
+**Not tested:** the live model after these changes. The 30 saved answers go
+through the new check without losing a quote.

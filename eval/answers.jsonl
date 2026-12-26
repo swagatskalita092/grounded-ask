@@ -21,7 +21,7 @@
 {"id":"none-4","kind":"unanswerable","question":"Who is the current CEO?"}
 {"id":"none-5","kind":"unanswerable","question":"How many sick days do employees get per year?"}
 {"id":"none-6","kind":"unanswerable","question":"How much is the home office equipment budget?"}
-{"id":"half-1","kind":"half answerable","question":"Do pet insurance and vacation days accrue the same way?","missing":"pet|insurance"}
+{"id":"half-1","kind":"half answerable","question":"Do pet insurance and vacation days accrue the same way?","facts":["20|first day|prorated"],"missing":"pet|insurance"}
 {"id":"half-2","kind":"half answerable","question":"How many vacation days and how many sick days do I get?","facts":["20"],"missing":"sick"}
 {"id":"half-3","kind":"half answerable","question":"What are the core hours for remote staff, and does the company pay for my internet?","facts":["10","4"],"missing":"internet"}
 {"id":"half-4","kind":"half answerable","question":"Where are the staplers, and who do I ask for a new chair?","facts":["kitchen|closet"],"missing":"chair"}

@@ -83,6 +83,7 @@ class PgVectorStore:
             raise RuntimeError("Set GROUNDEDASK_DATABASE_URL to use the pgvector backend.")
         self.collection = collection
         self._embed = embedder
+        self._dsn = dsn
         self._conn = psycopg.connect(dsn, autocommit=True)
         if not self._schema_ready():
             # Only when needed: these statements lock the table for everyone.
@@ -149,6 +150,18 @@ class PgVectorStore:
     def search(self, vector: np.ndarray, k: int = 4, min_score: float = 0.0,
                iterative: bool = True) -> list[ScoredChunk]:
         """`iterative=False` exists only so the tests can show what goes wrong without it."""
+        import psycopg
+
+        try:
+            return self._search(vector, k, min_score, iterative)
+        except psycopg.OperationalError:
+            if not self._conn.closed:
+                raise
+            # The database was restarted. Reading again is safe, so connect and try once more.
+            self._conn = psycopg.connect(self._dsn, autocommit=True)
+            return self._search(vector, k, min_score, iterative)
+
+    def _search(self, vector: np.ndarray, k: int, min_score: float, iterative: bool) -> list[ScoredChunk]:
         literal = _literal(vector)
         with self._conn.transaction():
             self._conn.execute(

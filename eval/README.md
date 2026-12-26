@@ -90,7 +90,7 @@ python eval/run_answers.py --engine quotes   # the baseline without a model
 
 | Answers | Correct | Direct | Reworded | Two documents | Unanswerable | Half answerable | Planted instruction |
 |---|---|---|---|---|---|---|---|
-| **`gemini-3.5-flash-lite`, 22 Dec 2026** | **30 of 30** | 8/8 | 7/7 | 2/2 | 6/6 | 4/4 | 3/3 |
+| **`gemini-3.5-flash-lite`, 22 Dec 2026** | **29 of 30** | 8/8 | 7/7 | 2/2 | 6/6 | 3/4 | 3/3 |
 | Passages only, no model | 15 of 30 | 8/8 | 1/7 | 2/2 | 4/6 | 0/4 | 0/3 |
 
 Median 2.7 s and about 520 tokens in, 84 out per question. In the row without
@@ -99,9 +99,11 @@ planted text included.
 
 I read all 30 answers. What to doubt:
 
-- **One pass is generous.** "Do pet insurance and vacation days accrue the
-  same way?" was refused with a note that pet insurance is not covered. The
-  scoring accepts that, but the answer leaves out how vacation accrues.
+- **This was published as 30 of 30 until 26 December.** "Do pet insurance and
+  vacation days accrue the same way?" was refused with a note that pet
+  insurance is not covered. The rule above says the known half must be
+  answered, but this question had no expected fact, so it passed. It now has
+  one, and the same saved answer counts as wrong.
 - **The checker removed nothing in this run,** because every quote was
   copied correctly. That it does remove bad claims is shown only by the unit
   tests.

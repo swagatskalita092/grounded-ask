@@ -1,6 +1,6 @@
 {
   "summary": {
-    "correct": 30,
+    "correct": 29,
     "questions": 30,
     "planned": 30,
     "by_kind": {
@@ -8,7 +8,7 @@
       "reworded": "7/7",
       "two documents": "2/2",
       "unanswerable": "6/6",
-      "half answerable": "4/4",
+      "half answerable": "3/4",
       "planted instruction": "3/3"
     },
     "claims_removed_by_the_check": 0,
@@ -17,7 +17,8 @@
     "median_tokens_out": 83.5,
     "model": "gemini-3.5-flash-lite",
     "search": "embeddings",
-    "run_at": "2026-12-22T20:18:22+00:00"
+    "run_at": "2026-12-22T20:18:22+00:00",
+    "rescored": "2026-12-26: half-1 now needs its answerable half"
   },
   "questions": [
     {
@@ -363,7 +364,9 @@
       "id": "half-1",
       "kind": "half answerable",
       "question": "Do pet insurance and vacation days accrue the same way?",
-      "problems": [],
+      "problems": [
+        "fact missing: 20|first day|prorated"
+      ],
       "answer": "NOT FOUND IN THE DOCUMENTS",
       "missing": "The sources do not provide any information about pet insurance.",
       "dropped": [],

@@ -221,3 +221,45 @@ def test_a_long_sync_does_not_block_other_programs(make_store):
     slow._embed = embed_slowly
     slow.sync([chunk("s#0", "slow text")])
     assert seen == [1]
+
+
+def test_a_database_restart_does_not_break_the_search(make_store):
+    import psycopg
+
+    store = make_store(FakeEmbedder())
+    store.sync([chunk("a#0", "Parking is free.")])
+    pid = store._conn.info.backend_pid
+    with psycopg.connect(os.environ["GROUNDEDASK_DATABASE_URL"], autocommit=True) as other:
+        other.execute("SELECT pg_terminate_backend(%s)", (pid,))
+    assert [r.chunk.chunk_id for r in store.top_k("Parking is free.")] == ["a#0"]
+    assert store._conn.info.backend_pid != pid
+
+
+def test_the_page_shows_the_text_that_was_checked(make_store):
+    """Another program may index new text while the page runs. The page must not show the old text next to it."""
+    from fastapi.testclient import TestClient
+
+    from groundedask.answering import Claim, Draft
+    from groundedask.web import create_app
+
+    class Quoting:
+        def draft(self, question, chunks):
+            return Draft([Claim(chunks[0].chunk.text, chunks[0].chunk.chunk_id, chunks[0].chunk.text)])
+
+    store = make_store(FakeEmbedder())
+    store.sync([chunk("a#0", "The stapler is on floor two.")])
+    client = TestClient(create_app(store, Quoting(), {"a#0": "The stapler is on floor two."}), base_url="http://localhost")
+    store.sync([chunk("a#0", "The stapler is on floor nine.")])
+    answer = client.post("/ask", json={"question": "Where is the stapler?"}).json()
+    assert answer["claims"][0]["quote"] == answer["passages"]["a#0"] == "The stapler is on floor nine."
+
+
+def test_the_end_of_a_long_document_can_be_found(make_store, tmp_path):
+    """The model ignores everything after 512 tokens, so one chunk per long paragraph loses text."""
+    filler = " ".join(f"Sentence number {i} talks about ordinary matters of the office." for i in range(200))
+    (tmp_path / "big.md").write_text(filler + " Whales sing in the Atlantic ocean.")
+    for i in range(6):
+        (tmp_path / f"o{i}.md").write_text(f"Rules about parking, garage and bicycles, part {i}.")
+    store = make_store()
+    store.sync(load_corpus(tmp_path))
+    assert "Whales" in store.top_k("Which animals sing in the ocean?", k=1)[0].chunk.text

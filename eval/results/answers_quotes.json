@@ -17,7 +17,8 @@
     "median_tokens_out": 0,
     "model": "quotes",
     "search": "pgvector",
-    "run_at": "2026-12-22T18:59:16+00:00"
+    "run_at": "2026-12-22T18:59:16+00:00",
+    "rescored": "2026-12-26: half-1 now needs its answerable half"
   },
   "questions": [
     {

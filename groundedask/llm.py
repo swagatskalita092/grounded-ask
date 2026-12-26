@@ -260,5 +260,5 @@ class ClaudeAnswerEngine(AnswerEngine):
         )
         text = "".join(block.text for block in resp.content if hasattr(block, "text"))
         refused = NOT_FOUND in text
-        cited = re.findall(r"\[([\w.\-]+#\d+)\]", text)
+        cited = re.findall(r"\[([^\[\]\n]+#\d+)\]", text)
         return AnswerResult(text=text, cited_chunk_ids=cited, refused=refused)
